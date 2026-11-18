@@ -15,119 +15,100 @@ const endpoints: Endpoint[] = [
     {
         method: 'POST',
         path: '/api/facturas/emitir',
-        description: 'Emitir una factura electronica',
+        description: 'Emitir una Factura Electrónica (01), versión 4.4. Envíe solo los datos del negocio: la API calcula la base sin IVA, el impuesto, los totales y el desglose. Con "preciosIncluyenImpuesto": true los precios y descuentos se envían con IVA incluido (precio de etiqueta).',
         params: [],
         requestBody: `{
   "factura": {
+    "sucursal": 1,
+    "caja": 1,
+    "condicionVenta": "01",
+    "preciosIncluyenImpuesto": true,
     "receptor": {
       "nombre": "Empresa Receptora SA",
       "tipoIdentificacion": "02",
       "identificacion": "3101654321",
       "correoElectronico": "contacto@empresa.com"
     },
-    "condicionVenta": "01",
-    "medioPago": ["01"],
-    "sucursal": 1,
-    "caja": 1,
-    "lineasDetalle": [
+    "lineas": [
       {
         "codigoCabys": "4321500000100",
         "cantidad": 2,
         "unidadMedida": "Unid",
         "detalle": "Licencia de software anual",
-        "precioUnitario": 75000.00,
-        "montoTotal": 150000.00,
-        "subTotal": 150000.00,
-        "impuestos": [
-          {
-            "codigo": "01",
-            "codigoTarifa": "08",
-            "tarifa": 13.00,
-            "monto": 19500.00
-          }
-        ],
-        "impuestoNeto": 19500.00,
-        "montoTotalLinea": 169500.00
+        "precioUnitario": 84750,
+        "descuentos": [{ "monto": 8475, "codigo": "07" }],
+        "codigoTarifaIVA": "08"
       }
     ],
-    "resumenFactura": {
-      "codigoMoneda": "CRC",
-      "totalGravado": 150000.00,
-      "totalExento": 0,
-      "totalDescuentos": 0,
-      "totalVentaNeta": 150000.00,
-      "totalImpuesto": 19500.00,
-      "totalComprobante": 169500.00
-    }
+    "mediosPago": [{ "tipo": "04" }]
   }
 }`,
         responseBody: `{
-  "message": "Comprobante electronico procesado exitosamente",
+  "message": "Hacienda recibió el comprobante; su resolución llega en unos minutos",
   "data": {
-    "clave": "50601022600310112345600100001010000000001199999999",
+    "documentoId": "uuid",
+    "clave": "50618112600310165432100100001010000000001112345678",
     "consecutivo": "00100001010000000001",
     "estado": "ENVIADO"
   }
-}`,
+}
+// estado: ENVIADO (Hacienda lo recibió), CREADO (Hacienda no respondió: se reenvía solo)
+// o ERROR (Hacienda no lo admitió; detalle en el historial). La resolución final
+// (ACEPTADO / RECHAZADO) se consulta en GET /api/facturas/estado/:clave.`,
     },
     {
         method: 'POST',
         path: '/api/facturas/tiquete/emitir',
-        description: 'Emitir un Tiquete Electronico (Tipo 04) para consumidores finales',
+        description: 'Emitir un Tiquete Electrónico (04) para consumidor final: el receptor es opcional. Con más de un medio de pago, cada uno lleva su monto.',
         params: [],
-        requestBody: `// Mismo formato base que Factura Electrónica,
-// pero el objeto "receptor" es opcional.
-{
+        requestBody: `{
   "factura": {
-    "condicionVenta": "01",
-    "medioPago": ["01"],
     "sucursal": 1,
     "caja": 1,
-    "lineasDetalle": [
+    "condicionVenta": "01",
+    "preciosIncluyenImpuesto": true,
+    "lineas": [
       {
         "codigoCabys": "4321500000100",
         "cantidad": 1,
         "unidadMedida": "Unid",
-        "detalle": "Consumo en Restaurante",
-        "precioUnitario": 10000.00,
-        "montoTotal": 10000.00,
-        "subTotal": 10000.00,
-        "impuestos": [{"codigo": "01", "codigoTarifa": "08", "tarifa": 13.00, "monto": 1300.00}],
-        "impuestoNeto": 1300.00,
-        "montoTotalLinea": 11300.00
+        "detalle": "Consumo en restaurante",
+        "precioUnitario": 11300,
+        "codigoTarifaIVA": "08"
       }
     ],
-    "resumenFactura": {
-      "codigoMoneda": "CRC",
-      "totalGravado": 10000.00,
-      "totalExento": 0,
-      "totalVentaNeta": 10000.00,
-      "totalImpuesto": 1300.00,
-      "totalComprobante": 11300.00
-    }
+    "mediosPago": [
+      { "tipo": "01", "monto": 5000 },
+      { "tipo": "06", "monto": 6300 }
+    ]
   }
 }`,
         responseBody: `{
-  "message": "Comprobante electrónico procesado exitosamente",
-  ...
+  "message": "Hacienda recibió el comprobante; su resolución llega en unos minutos",
+  "data": { "clave": "…", "consecutivo": "…", "estado": "ENVIADO" }
 }`
     },
     {
         method: 'POST',
         path: '/api/facturas/nota-credito/emitir',
-        description: 'Emitir una Nota de Credito Electronica (Tipo 03) para anular o corregir facturas',
+        description: 'Emitir una Nota de Crédito (03) para anular o corregir un comprobante. Requiere "referencias" con la clave del comprobante original (códigos de la nota 9: 01 anula, 02 corrige monto, 06 devolución, 13–16 por error material).',
         params: [],
-        requestBody: `// Mismo formato que la Factura, pero REQUIERE el array "referencias"
-{
+        requestBody: `{
   "factura": {
-    ... // Receptor, lineas, etc (Ver Factura)
+    "sucursal": 1,
+    "caja": 1,
+    "condicionVenta": "01",
+    "preciosIncluyenImpuesto": true,
+    "receptor": { "nombre": "Empresa Receptora SA", "tipoIdentificacion": "02", "identificacion": "3101654321" },
+    "lineas": [ /* las mismas líneas que se anulan o corrigen */ ],
+    "mediosPago": [{ "tipo": "01" }],
     "referencias": [
       {
-        "tipoDocumento": "01", // 01 hace referencia a una Factura
-        "numeroDocumento": "50601022600310112345600100001010000000001199999999", // Clave original
-        "fechaEmision": "2026-02-26T10:00:00Z",
-        "codigo": "01", // 01: Anula Documento de Referencia
-        "razon": "Anulacion por devolucion de mercaderia"
+        "tipoDocumento": "01",
+        "numero": "50618112600310165432100100001010000000001112345678",
+        "fechaEmision": "2026-11-18T10:00:00-06:00",
+        "codigo": "01",
+        "razon": "Anulación por devolución de mercadería"
       }
     ]
   }
@@ -141,12 +122,12 @@ const endpoints: Endpoint[] = [
         requestBody: `// Requiere el array "referencias" apuntando a la Factura/Tiquete original
 {
   "factura": {
-    ... // Receptor, lineas, etc
+    ... // sucursal, caja, receptor, lineas (el cargo adicional), mediosPago
     "referencias": [
       {
-        "tipoDocumento": "01", 
-        "numeroDocumento": "50601022600310112345600100001010000000001199999999",
-        "fechaEmision": "2026-02-26T10:00:00Z",
+        "tipoDocumento": "01",
+        "numero": "50618112600310165432100100001010000000001112345678",
+        "fechaEmision": "2026-11-18T10:00:00-06:00",
         "codigo": "02", // 02: Corrige monto, 04: Referencia a otro documento
         "razon": "Cobro adicional por flete no incluido"
       }

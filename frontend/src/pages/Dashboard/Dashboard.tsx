@@ -95,43 +95,24 @@ export default function Dashboard() {
   -H "Authorization: Bearer TU_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "emisorId": "uuid-del-emisor",
     "factura": {
+      "sucursal": 1,
+      "caja": 1,
+      "condicionVenta": "01",
       "receptor": {
         "nombre": "Cliente SA",
         "tipoIdentificacion": "02",
         "identificacion": "3101123456"
       },
-      "condicionVenta": "01",
-      "medioPago": ["01"],
-      "sucursal": 1,
-      "caja": 1,
-      "lineasDetalle": [{
-        "codigoCabys": "4321500000100",
+      "lineas": [{
+        "codigoCabys": "8311100000000",
         "cantidad": 1,
-        "unidadMedida": "Unid",
+        "unidadMedida": "Sp",
         "detalle": "Servicio de consultoria",
         "precioUnitario": 50000,
-        "montoTotal": 50000,
-        "subTotal": 50000,
-        "montoTotalLinea": 56500,
-        "impuestos": [{
-          "codigo": "01",
-          "codigoTarifa": "08",
-          "tarifa": 13,
-          "monto": 6500
-        }],
-        "impuestoNeto": 6500
+        "codigoTarifaIVA": "08"
       }],
-      "resumenFactura": {
-        "codigoMoneda": "CRC",
-        "totalGravado": 50000,
-        "totalExento": 0,
-        "totalDescuentos": 0,
-        "totalVentaNeta": 50000,
-        "totalImpuesto": 6500,
-        "totalComprobante": 56500
-      }
+      "mediosPago": [{ "tipo": "04" }]
     }
   }'`}</pre>
                     </div>

@@ -1,17 +1,13 @@
 /**
- * Utilidad Core para generación de Claves Numéricas y Consecutivos 
- * Ministerio de Hacienda, Costa Rica (Resolución Nº DGT-R-48-2016)
+ * Clave numérica y consecutivo de los comprobantes (Nota 3 y Nota 4.1 del anexo v4.4).
  */
+import { randomInt } from 'crypto';
 
 export class HaciendaUtils {
 
     /**
-     * Genera el Consecutivo de 20 dígitos.
-     * Estructura: 
-     * - 3 dígitos: Casa Matriz/Sucursal (Ej. 001)
-     * - 5 dígitos: Punto de Venta/Caja (Ej. 00001)
-     * - 2 dígitos: Tipo de Comprobante (Ej. 01 para Factura Electronica)
-     * - 10 dígitos: Número de consecutivo real (Ej. 0000000001)
+     * Consecutivo de 20 dígitos:
+     * sucursal (3) + punto de venta/caja (5) + tipo de comprobante (2) + número (10).
      */
     static generarConsecutivo(
         sucursal: number,
@@ -23,51 +19,38 @@ export class HaciendaUtils {
         const pCaja = caja.toString().padStart(5, '0');
         const pTipo = tipoComprobante.padStart(2, '0');
         const pNumero = numeroReal.toString().padStart(10, '0');
-
         return `${pSucursal}${pCaja}${pTipo}${pNumero}`;
     }
 
     /**
-     * Genera la Clave de 50 dígitos oficial.
-     * 
-     * Estructura:
-     * 1-3 (3): Código País (506)
-     * 4-5 (2): Día (DD)
-     * 6-7 (2): Mes (MM)
-     * 8-9 (2): Año (YY)
-     * 10-21 (12): Cédula Emisor (Rellenado con 0s a la izquierda)
-     * 22-41 (20): Consecutivo (Ver generarConsecutivo)
-     * 42 (1): Situación (1: Normal, 2: Contingencia, 3: Sin Internet)
-     * 43-50 (8): Código de Seguridad (Generado o aleatorio controlado)
+     * Clave de 50 posiciones:
+     * 506 + DDMMYY + identificación (12) + consecutivo (20) + situación (1) + código de seguridad (8).
+     *
+     * `ddmmyy` debe salir del mismo instante que FechaEmision (ver HaciendaFechas): el anexo
+     * exige que la fecha de la clave coincida con la del comprobante.
+     * La identificación se completa con ceros a la izquierda hasta 12 caracteres (Nota 4.1);
+     * desde la bitácora del 22/04/2026 las cédulas jurídicas pueden ser alfanuméricas.
      */
     static generarClave(
         identificacionEmisor: string,
         consecutivo20: string,
+        ddmmyy: string,
         situacionComprobante: '1' | '2' | '3' = '1',
         codigoSeguridad?: string
     ): string {
-        const pais = '506';
-        const hoy = new Date();
-
-        // Obtener fecha en formato DDMMYY
-        const dia = hoy.getDate().toString().padStart(2, '0');
-        const mes = (hoy.getMonth() + 1).toString().padStart(2, '0');
-        const anio = hoy.getFullYear().toString().slice(-2);
-
-        // Cédula: 12 dígitos, rellenado a la izquierda
-        const cedula = identificacionEmisor.padStart(12, '0');
-
-        // Si no se provee un código de seguridad de 8 dígitos, genera uno aleatorio (no recomendado en prod real por temas de tracing, pero válido)
+        if (!/^\d{6}$/.test(ddmmyy)) throw new Error(`Fecha de la clave inválida: "${ddmmyy}" (se espera DDMMYY)`);
+        if (!/^[0-9A-Za-z]{1,12}$/.test(identificacionEmisor)) {
+            throw new Error(`Identificación del emisor inválida para la clave: "${identificacionEmisor}"`);
+        }
+        const identificacion = identificacionEmisor.padStart(12, '0');
         const seguridad = codigoSeguridad
             ? codigoSeguridad.padStart(8, '0').slice(-8)
-            : Math.floor(10000000 + Math.random() * 90000000).toString();
+            : randomInt(0, 100_000_000).toString().padStart(8, '0');
 
-        const claveStr = `${pais}${dia}${mes}${anio}${cedula}${consecutivo20}${situacionComprobante}${seguridad}`;
-
-        if (claveStr.length !== 50) {
-            throw new Error(`La longitud de la clave generada no es 50 caracteres. Longitud actual: ${claveStr.length}`);
+        const clave = `506${ddmmyy}${identificacion}${consecutivo20}${situacionComprobante}${seguridad}`;
+        if (clave.length !== 50) {
+            throw new Error(`La clave debe tener 50 posiciones y tiene ${clave.length}`);
         }
-
-        return claveStr;
+        return clave;
     }
 }

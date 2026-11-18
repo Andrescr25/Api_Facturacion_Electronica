@@ -1,377 +1,185 @@
-import { CreacionFacturaRequest, MensajeReceptorRequest } from '../models/FacturaTypes';
-import { HaciendaXmlGenerator } from '../utils/HaciendaXmlGenerator';
+/**
+ * Emisión de comprobantes v4.4: valida la configuración del emisor, calcula los montos,
+ * genera clave, fecha y XML, firma, guarda y envía a Hacienda (EnvioHaciendaService).
+ * Si Hacienda no responde, el documento queda guardado y el poller lo reenvía.
+ */
+import { EmisorCredenciales } from '@prisma/client';
+import { ComprobanteCalculado, ComprobanteEntrada, DatosEmisor, MensajeReceptorRequest } from '../models/FacturaTypes';
+import { TipoComprobante } from '../utils/HaciendaConfig';
+import { calcularComprobante, ErrorComprobante } from '../utils/HaciendaCalculos';
+import { momentoCostaRica } from '../utils/HaciendaFechas';
 import { HaciendaSigner } from '../utils/HaciendaSigner';
-import { HaciendaAuthService } from '../utils/HaciendaAuthService';
-import axios from 'axios';
-import admin from '../utils/firebaseAdmin';
+import { HaciendaUtils } from '../utils/HaciendaUtils';
+import { HaciendaXmlGenerator } from '../utils/HaciendaXmlGenerator';
 import { PdfGeneratorService } from '../utils/PdfGeneratorService';
+import admin from '../utils/firebaseAdmin';
+import { logger } from '../utils/logger';
 import prisma from '../utils/prismaClient';
+import { EnvioHaciendaService, EstadoEnvio } from './EnvioHaciendaService';
+
+/** Configuración del emisor incompleta o llave que no firma: el controlador responde 422. */
+export class ErrorEmisor extends Error {}
+
+type TipoDocumento = TipoComprobante | '05' | '06' | '07';
+
+const CAMPO_CONSECUTIVO = {
+    '01': 'consecutivoFe',
+    '02': 'consecutivoNd',
+    '03': 'consecutivoNc',
+    '04': 'consecutivoTe',
+    '05': 'consecutivoCpce',
+    '06': 'consecutivoCpce',
+    '07': 'consecutivoRce',
+} as const;
+
+const MENSAJES: Record<EstadoEnvio, string> = {
+    ENVIADO: 'Hacienda recibió el comprobante; su resolución llega en unos minutos',
+    CREADO: 'El comprobante quedó firmado y guardado; Hacienda no respondió y se reenviará automáticamente',
+    ERROR: 'Hacienda no admitió el comprobante; revise el detalle en los registros del documento',
+};
+
+export interface ResultadoEmision {
+    documentoId: string;
+    clave: string;
+    consecutivo: string;
+    estado: EstadoEnvio;
+    mensaje: string;
+}
+
+/** Datos del emisor para el XML; si falta algo obligatorio, dice qué. */
+function datosEmisor(e: EmisorCredenciales, { paraComprobante = true } = {}): DatosEmisor {
+    const faltan: string[] = [];
+    if (e.codigoActividad?.length !== 6) faltan.push('código de actividad CIIU 4 (6 caracteres)');
+    if (paraComprobante && !(e.provincia && e.canton && e.distrito && e.otrasSenas)) faltan.push('ubicación (provincia, cantón, distrito y otras señas)');
+    if (paraComprobante && !e.correos.length) faltan.push('al menos un correo electrónico');
+    if (!e.certificadoP12 || !e.pinCertificado) faltan.push('llave criptográfica (.p12) y su PIN');
+    if (!e.usuarioAtv || !e.passwordAtv) faltan.push('usuario y contraseña del API de Hacienda');
+    if (faltan.length) throw new ErrorEmisor(`Complete la configuración del emisor: ${faltan.join(', ')}`);
+
+    return {
+        nombre: e.nombre,
+        tipoIdentificacion: e.tipoIdentificacion as DatosEmisor['tipoIdentificacion'],
+        identificacion: e.identificacion,
+        nombreComercial: e.nombreComercial ?? undefined,
+        ubicacion: { provincia: e.provincia ?? '', canton: e.canton ?? '', distrito: e.distrito ?? '', barrio: e.barrio ?? undefined, otrasSenas: e.otrasSenas ?? '' },
+        telefono: e.telefono ? { codigoPais: '506', numero: e.telefono } : undefined,
+        correos: e.correos,
+        codigoActividad: e.codigoActividad,
+    };
+}
+
+function validarReglasDelTipo(tipo: TipoComprobante, entrada: ComprobanteEntrada) {
+    if (tipo === '01' && !entrada.receptor) throw new ErrorComprobante('La factura electrónica requiere los datos del receptor');
+    if ((tipo === '02' || tipo === '03') && !entrada.referencias?.length) {
+        throw new ErrorComprobante('Las notas de crédito y débito requieren al menos una referencia al comprobante que modifican');
+    }
+}
+
+/** Tipo de identificación por el largo de la cédula (para mensajes de receptor). */
+const tipoPorLargo = (cedula: string) => (cedula.length === 9 ? '01' : cedula.length === 10 ? '02' : '03');
+
+async function tomarConsecutivo(emisorId: string, tipo: TipoDocumento): Promise<number> {
+    const campo = CAMPO_CONSECUTIVO[tipo];
+    const emisor = await prisma.emisorCredenciales.update({ where: { id: emisorId }, data: { [campo]: { increment: 1 } } });
+    return emisor[campo];
+}
+
+async function generarPdf(documentoId: string, datos: Parameters<typeof PdfGeneratorService.generarFacturaPDF>) {
+    try {
+        const pdf = await PdfGeneratorService.generarFacturaPDF(...datos);
+        const archivo = admin.storage().bucket().file(`pdfs/${datos[3]}.pdf`);
+        await archivo.save(pdf, { metadata: { contentType: 'application/pdf' } });
+        await archivo.makePublic();
+        await prisma.documentoElectronico.update({ where: { id: documentoId }, data: { pdfUrl: archivo.publicUrl() } });
+    } catch (error: any) {
+        logger.error(`PDF de ${datos[3]} no generado (no afecta a Hacienda): ${error.message}`);
+    }
+}
 
 export class FacturacionService {
 
-    /**
-     * Procesa la solicitud completa de un FrontEnd o POS para emitir una factura electrónica.
-     * Guarda temporalmente en BD para respaldo e intenta enviar a Hacienda.
-     */
-    static async emitirFacturaElectronica(
-        emisorId: string,
-        request: CreacionFacturaRequest,
-        tipoDocumento: '01' | '02' | '03' | '04' = '01'
-    ): Promise<{ status: number; message: string; clave: string; documentoId: string }> {
+    static async emitirComprobante(emisorId: string, entrada: ComprobanteEntrada, tipo: TipoComprobante): Promise<ResultadoEmision> {
+        const emisor = await prisma.emisorCredenciales.findUnique({ where: { id: emisorId } });
+        if (!emisor) throw new ErrorEmisor('Emisor no encontrado');
+        validarReglasDelTipo(tipo, entrada);
+        const datos = datosEmisor(emisor);
+        const calculado: ComprobanteCalculado = calcularComprobante(entrada);
 
-        // 1. Validar al emisor en base de datos
-        const emisor = await prisma.emisorCredenciales.findUnique({
-            where: { id: emisorId }
+        const numero = await tomarConsecutivo(emisorId, tipo);
+        const consecutivo = HaciendaUtils.generarConsecutivo(entrada.sucursal, entrada.caja, tipo, numero);
+        const momento = momentoCostaRica();
+        const clave = HaciendaUtils.generarClave(emisor.identificacion, consecutivo, momento.ddmmyy);
+        const xml = HaciendaXmlGenerator.generarComprobanteXML({
+            tipo, entrada, calculado, emisor: datos, clave, consecutivo, fechaEmision: momento.fechaEmision,
         });
 
-        if (!emisor) {
-            throw new Error('Emisor no encontrado o sin credenciales válidas');
+        let xmlFirmado: string;
+        try {
+            xmlFirmado = await HaciendaSigner.firmarXML(xml, emisor.certificadoP12!, emisor.pinCertificado!);
+        } catch (error: any) {
+            throw new ErrorEmisor(`No se pudo firmar el comprobante: ${error.message}`);
         }
 
-        if (!emisor.codigoActividad || emisor.codigoActividad.trim().length !== 6) {
-            throw new Error('El emisor no tiene un código de actividad económico válido (6 dígitos) configurado. Por favor, actualice la configuración en el panel.');
-        }
-
-        // 2. Incrementar el consecutivo interno de forma atómica según el tipo de documento
-        let updateData: any = {};
-        switch (tipoDocumento) {
-            case '01': updateData = { consecutivoFe: { increment: 1 } }; break;
-            case '02': updateData = { consecutivoNd: { increment: 1 } }; break;
-            case '03': updateData = { consecutivoNc: { increment: 1 } }; break;
-            case '04': updateData = { consecutivoTe: { increment: 1 } }; break;
-        }
-
-        const emisorActualizado = await prisma.emisorCredenciales.update({
-            where: { id: emisorId },
-            data: updateData
-        });
-
-        const consecutivoReal = 
-            tipoDocumento === '01' ? emisorActualizado.consecutivoFe :
-            tipoDocumento === '02' ? emisorActualizado.consecutivoNd :
-            tipoDocumento === '03' ? emisorActualizado.consecutivoNc :
-            emisorActualizado.consecutivoTe;
-
-        // 3. Generar Clave y XML crudo (Sin firmar)
-        const { clave, consecutivo, xml } = HaciendaXmlGenerator.generarComprobanteXML(request, emisor, consecutivoReal, tipoDocumento);
-
-        const documentoBD = await prisma.documentoElectronico.create({
+        const documento = await prisma.documentoElectronico.create({
             data: {
-                emisorId: emisor.id,
+                emisorId,
                 claveNumerica: clave,
                 numeroConsecutivo: consecutivo,
-                tipoDocumento: tipoDocumento,
-                montoTotal: request.resumenFactura.totalComprobante,
+                tipoDocumento: tipo,
+                montoTotal: calculado.resumen.totalComprobante,
                 estadoInterno: 'CREADO',
-                xmlAlmacen: {
-                    create: { xmlGenerado: xml }
-                },
-                logs: {
-                    create: [
-                        { accion: 'Generación inicial del XML 4.3' },
-                        { accion: 'DATOS_RECEPTOR', resultadoJson: request.receptor?.correoElectronico || 'SIN_CORREO' }
-                    ]
-                }
-            }
+                fechaEmisionMh: momento.fechaEmision,
+                receptorTipoId: entrada.receptor?.tipoIdentificacion,
+                receptorNumeroId: entrada.receptor?.identificacion,
+                correoReceptor: entrada.receptor?.correoElectronico,
+                xmlAlmacen: { create: { xmlGenerado: xml, xmlFirmado } },
+                logs: { create: [{ accion: `Comprobante ${tipo} v4.4 generado y firmado` }] },
+            },
         });
 
-        // 4. Generar PDF y almacenarlo en Firebase Storage
-        try {
-            const pdfBuffer = await PdfGeneratorService.generarFacturaPDF(request, emisor, clave, consecutivo, tipoDocumento);
-
-            const bucket = admin.storage().bucket();
-            const file = bucket.file(`pdfs/${clave}.pdf`);
-            await file.save(pdfBuffer, {
-                metadata: { contentType: 'application/pdf' }
-            });
-            await file.makePublic();
-            const pdfUrl = file.publicUrl();
-
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { pdfUrl: pdfUrl }
-            });
-        } catch (pdfErr: any) {
-            console.error('Error subiendo PDF a Firebase Storage, omitiendo falla no crítica...', pdfErr.message);
-        }
-
-        // ==========================================
-        // FASE DE FIRMA Y ENVÍO A HACIENDA
-        // ==========================================
-
-        try {
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { estadoInterno: 'FIRMANDO' }
-            });
-
-            if (!emisor.certificadoP12 || !emisor.pinCertificado) {
-                throw new Error('No hay .p12 configurado para firmar. Configure el certificado en Ajustes.');
-            }
-
-            // 5. Firma Digital Criptográfica (XAdES-EPES)
-            // pinCertificado viene cifrado de la BD; HaciendaSigner lo descifra internamente.
-            const xmlFirmado = await HaciendaSigner.firmarXML(xml, emisor.certificadoP12, emisor.pinCertificado);
-
-            await prisma.xmlAlmacen.update({
-                where: { documentoId: documentoBD.id },
-                data: { xmlFirmado: xmlFirmado }
-            });
-
-            // 6. Obtener Token de ATV (passwordAtv viene cifrado; HaciendaAuthService lo descifra)
-            const tokenAtv = await HaciendaAuthService.obtenerToken(emisor.usuarioAtv, emisor.passwordAtv);
-
-            // 7. Preparar payload oficial de Recepción
-            const payloadHacienda = {
-                clave: clave,
-                fecha: new Date().toISOString(),
-                emisor: {
-                    tipoIdentificacion: emisor.identificacion.length === 9 ? '01' : '02',
-                    numeroIdentificacion: emisor.identificacion
-                },
-                receptor: request.receptor ? {
-                    tipoIdentificacion: request.receptor.tipoIdentificacion,
-                    numeroIdentificacion: request.receptor.identificacion
-                } : undefined,
-                comprobanteXml: xmlFirmado
-            };
-
-            // 8. Registrar intento y enviar
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { intentosEnvio: { increment: 1 }, estadoInterno: 'ENVIADO' }
-            });
-
-            const urlRecepcion = process.env.HACIENDA_API_URL || 'https://api.hacienda.go.cr/fe/recepcion';
-
-            const responseHacienda = await axios.post(urlRecepcion, payloadHacienda, {
-                headers: {
-                    'Authorization': `Bearer ${tokenAtv}`,
-                    'Content-Type': 'application/json'
-                }
-            });
-
-            // [FUNC-01] 202 Accepted = Hacienda lo recibió en cola de verificación
-            if (responseHacienda.status === 202) {
-                await prisma.logsTransaccion.create({
-                    data: {
-                        documentoId: documentoBD.id,
-                        accion: 'Envío exitoso a Hacienda (Status 202)',
-                        resultadoJson: JSON.stringify(responseHacienda.headers)
-                    }
-                });
-
-                return {
-                    status: 202,
-                    message: 'El documento fue recibido por Hacienda y está en cola de procesamiento',
-                    clave: clave,
-                    documentoId: documentoBD.id
-                };
-            } else {
-                // [FUNC-01] Manejar status inesperado de Hacienda explícitamente
-                throw new Error(`Hacienda retornó status inesperado: ${responseHacienda.status}. Body: ${JSON.stringify(responseHacienda.data)}`);
-            }
-
-        } catch (error: any) {
-            // Determinar si es un fallo temporal de red / timeout / servidor caído
-            const esErrorTemporalDeRed = !error.response || (error.response.status >= 500 && error.response.status <= 599);
-
-            // Obtener el estado actual en base de datos para no pisarlo
-            const docActual = await prisma.documentoElectronico.findUnique({
-                where: { id: documentoBD.id },
-                select: { estadoInterno: true }
-            });
-
-            const nuevoEstado = (esErrorTemporalDeRed && docActual?.estadoInterno === 'ENVIADO') 
-                ? 'ENVIADO' 
-                : 'RECHAZADO';
-
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { estadoInterno: nuevoEstado }
-            });
-
-            await prisma.logsTransaccion.create({
-                data: {
-                    documentoId: documentoBD.id,
-                    accion: esErrorTemporalDeRed ? 'Fallo temporal de conexión (mantiene ENVIADO)' : 'Fallo definitivo en fase de envío',
-                    resultadoJson: error.response?.data ? JSON.stringify(error.response.data) : error.message
-                }
-            });
-
-            throw new Error(`Error en fase de envío: ${error.message}`);
-        }
+        const estado = await EnvioHaciendaService.enviar(documento.id);
+        // El PDF se arma después: no demora la respuesta al punto de venta.
+        void generarPdf(documento.id, [entrada, calculado, datos, clave, consecutivo, tipo, momento.fechaEmision]);
+        return { documentoId: documento.id, clave, consecutivo, estado, mensaje: MENSAJES[estado] };
     }
 
-    /**
-     * Procesa la solicitud completa para emitir un Mensaje de Receptor (05, 06, 07)
-     * para facturas de compras recibidas de proveedores.
-     */
-    static async emitirMensajeReceptor(
-        emisorId: string,
-        request: MensajeReceptorRequest
-    ): Promise<{ status: number; message: string; clave: string; documentoId: string }> {
+    /** Mensaje de receptor (05 aceptado, 06 aceptado parcial, 07 rechazado) de un comprobante recibido. */
+    static async emitirMensajeReceptor(emisorId: string, msg: MensajeReceptorRequest): Promise<ResultadoEmision> {
+        const emisor = await prisma.emisorCredenciales.findUnique({ where: { id: emisorId } });
+        if (!emisor) throw new ErrorEmisor('Emisor no encontrado');
+        datosEmisor(emisor, { paraComprobante: false });
 
-        // 1. Validar emisor
-        const emisor = await prisma.emisorCredenciales.findUnique({
-            where: { id: emisorId }
-        });
+        const tipo = msg.mensaje === '1' ? '05' : msg.mensaje === '2' ? '06' : '07';
+        const numero = await tomarConsecutivo(emisorId, tipo);
+        const consecutivo = HaciendaUtils.generarConsecutivo(1, 1, tipo, numero);
+        const momento = momentoCostaRica();
+        const xml = HaciendaXmlGenerator.generarMensajeReceptorXML({ codigoActividad: emisor.codigoActividad, ...msg }, consecutivo);
 
-        if (!emisor) {
-            throw new Error('Emisor no encontrado o sin credenciales válidas');
-        }
-
-        // 2. Incrementar el consecutivo interno según el tipo de mensaje
-        // 1 (Aceptado) -> consecutivoCpce -> Tipo de documento '05'
-        // 2 (Aceptado Parcial) -> consecutivoCpce -> Tipo de documento '06'
-        // 3 (Rechazo) -> consecutivoRce -> Tipo de documento '07'
-        const tipoDocumento = request.mensaje === '1' ? '05' : request.mensaje === '2' ? '06' : '07';
-        
-        let updateData: any = {};
-        if (tipoDocumento === '05' || tipoDocumento === '06') {
-            updateData = { consecutivoCpce: { increment: 1 } };
-        } else {
-            updateData = { consecutivoRce: { increment: 1 } };
-        }
-
-        const emisorActualizado = await prisma.emisorCredenciales.update({
-            where: { id: emisorId },
-            data: updateData
-        });
-
-        const consecutivoReal = tipoDocumento === '07' 
-            ? emisorActualizado.consecutivoRce 
-            : emisorActualizado.consecutivoCpce;
-
-        // 3. Generar XML crudo
-        // Suponemos sucursal 1 caja 1 por defecto para recepciones si no se provee
-        const sucursal = 1;
-        const caja = 1;
-        
-        const { xml, clave, consecutivo } = HaciendaXmlGenerator.generarMensajeReceptorXML(
-            request,
-            consecutivoReal,
-            sucursal,
-            caja
-        );
-
-        // 4. Guardar en Base de Datos
-        const documentoBD = await prisma.documentoElectronico.create({
-            data: {
-                emisorId: emisor.id,
-                claveNumerica: clave,
-                numeroConsecutivo: consecutivo,
-                tipoDocumento: tipoDocumento,
-                montoTotal: request.totalFactura,
-                estadoInterno: 'CREADO',
-                xmlAlmacen: {
-                    create: { xmlGenerado: xml }
-                },
-                logs: {
-                    create: [
-                        { accion: 'Generación inicial del XML Mensaje Receptor 4.3' },
-                        { accion: 'DATOS_PROVEEDOR', resultadoJson: JSON.stringify({ emisor: request.numeroCedulaEmisor, receptor: request.numeroCedulaReceptor }) }
-                    ]
-                }
-            }
-        });
-
-        // 5. Firma y Envío
+        let xmlFirmado: string;
         try {
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { estadoInterno: 'FIRMANDO' }
-            });
-
-            if (!emisor.certificadoP12 || !emisor.pinCertificado) {
-                throw new Error('No hay .p12 configurado para firmar. Configure el certificado en Ajustes.');
-            }
-
-            // Firmar criptográficamente (pinCertificado viene cifrado, HaciendaSigner lo descifra)
-            const xmlFirmado = await HaciendaSigner.firmarXML(xml, emisor.certificadoP12, emisor.pinCertificado);
-
-            await prisma.xmlAlmacen.update({
-                where: { documentoId: documentoBD.id },
-                data: { xmlFirmado: xmlFirmado }
-            });
-
-            // Obtener Token de ATV
-            const tokenAtv = await HaciendaAuthService.obtenerToken(emisor.usuarioAtv, emisor.passwordAtv);
-
-            // Preparar payload de Recepción Hacienda
-            const payloadHacienda = {
-                clave: clave,
-                fecha: new Date().toISOString(),
-                emisor: {
-                    tipoIdentificacion: emisor.identificacion.length === 9 ? '01' : '02',
-                    numeroIdentificacion: emisor.identificacion
-                },
-                receptor: {
-                    tipoIdentificacion: request.numeroCedulaEmisor.length === 9 ? '01' : '02',
-                    numeroIdentificacion: request.numeroCedulaEmisor
-                },
-                comprobanteXml: xmlFirmado
-            };
-
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { intentosEnvio: { increment: 1 }, estadoInterno: 'ENVIADO' }
-            });
-
-            const urlRecepcion = process.env.HACIENDA_API_URL || 'https://api.hacienda.go.cr/fe/recepcion';
-
-            const responseHacienda = await axios.post(urlRecepcion, payloadHacienda, {
-                headers: {
-                    'Authorization': `Bearer ${tokenAtv}`,
-                    'Content-Type': 'application/json'
-                }
-            });
-
-            if (responseHacienda.status === 202) {
-                await prisma.logsTransaccion.create({
-                    data: {
-                        documentoId: documentoBD.id,
-                        accion: 'Envío de Mensaje Receptor exitoso a Hacienda (Status 202)',
-                        resultadoJson: JSON.stringify(responseHacienda.headers)
-                    }
-                });
-
-                return {
-                    status: 202,
-                    message: 'El mensaje de receptor fue recibido por Hacienda y está en cola de procesamiento',
-                    clave: clave,
-                    documentoId: documentoBD.id
-                };
-            } else {
-                throw new Error(`Hacienda retornó status inesperado: ${responseHacienda.status}`);
-            }
-
+            xmlFirmado = await HaciendaSigner.firmarXML(xml, emisor.certificadoP12!, emisor.pinCertificado!);
         } catch (error: any) {
-            const esErrorTemporalDeRed = !error.response || (error.response.status >= 500 && error.response.status <= 599);
-
-            const docActual = await prisma.documentoElectronico.findUnique({
-                where: { id: documentoBD.id },
-                select: { estadoInterno: true }
-            });
-
-            const nuevoEstado = (esErrorTemporalDeRed && docActual?.estadoInterno === 'ENVIADO') 
-                ? 'ENVIADO' 
-                : 'RECHAZADO';
-
-            await prisma.documentoElectronico.update({
-                where: { id: documentoBD.id },
-                data: { estadoInterno: nuevoEstado }
-            });
-
-            await prisma.logsTransaccion.create({
-                data: {
-                    documentoId: documentoBD.id,
-                    accion: esErrorTemporalDeRed ? 'Fallo temporal de conexión en Mensaje Receptor (mantiene ENVIADO)' : 'Fallo definitivo en fase de envío de Mensaje Receptor',
-                    resultadoJson: error.response?.data ? JSON.stringify(error.response.data) : error.message
-                }
-            });
-
-            throw new Error(`Error en fase de envío de Mensaje Receptor: ${error.message}`);
+            throw new ErrorEmisor(`No se pudo firmar el mensaje: ${error.message}`);
         }
+
+        // claveNumerica = la del comprobante del proveedor; "receptor*" guarda al proveedor (la contraparte).
+        const documento = await prisma.documentoElectronico.create({
+            data: {
+                emisorId,
+                claveNumerica: msg.claveExterno,
+                numeroConsecutivo: consecutivo,
+                tipoDocumento: tipo,
+                montoTotal: msg.totalFactura,
+                estadoInterno: 'CREADO',
+                fechaEmisionMh: momento.fechaEmision,
+                receptorTipoId: tipoPorLargo(msg.numeroCedulaEmisor),
+                receptorNumeroId: msg.numeroCedulaEmisor,
+                xmlAlmacen: { create: { xmlGenerado: xml, xmlFirmado } },
+                logs: { create: [{ accion: `Mensaje de receptor ${tipo} v4.4 generado y firmado` }] },
+            },
+        });
+
+        const estado = await EnvioHaciendaService.enviar(documento.id);
+        return { documentoId: documento.id, clave: msg.claveExterno, consecutivo, estado, mensaje: MENSAJES[estado] };
     }
 }

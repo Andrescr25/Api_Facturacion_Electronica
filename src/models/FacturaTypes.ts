@@ -1,112 +1,182 @@
 /**
- * Tipos base para la construcción de Comprobantes Electrónicos
- * Basado en Anexo y Estructura XSD v4.3 - Ministerio de Hacienda CR
+ * Tipos de los comprobantes, versión 4.4.
+ *
+ * *Entrada: lo que envía el sistema del cliente (POS, contabilidad). Solo datos del negocio:
+ *   la API calcula todos los montos de Hacienda (HaciendaCalculos), así un cambio de reglas
+ *   de Hacienda se corrige aquí una vez y no en cada cliente.
+ * *Calculado: el comprobante con los montos ya listos para el XML y el PDF.
  */
 import {
-    TipoIdentificacionType,
-    CodigoImpuestoType,
-    TarifaIVAType,
-    UnidadMedidaType,
-    CondicionVentaType,
-    MedioPagoType,
-    MotivoReferenciaNCType,
-    TipoDocumentoAsociadoType
+    CodigoDescuento,
+    CodigoReferencia,
+    CodigoTarifaIVA,
+    CondicionVenta,
+    MedioPago,
+    TipoCodigoComercial,
+    TipoDocumentoReferencia,
+    TipoIdentificacion,
+    UnidadMedida,
 } from './CatalogoHacienda';
 
-export interface Receptor {
+export interface Ubicacion {
+    provincia: string;   // 1 dígito
+    canton: string;      // 2 dígitos
+    distrito: string;    // 2 dígitos
+    barrio?: string;     // texto, 5 a 50 caracteres
+    otrasSenas: string;  // 5 a 250 caracteres
+}
+
+export interface Telefono {
+    codigoPais: string;  // "506"
+    numero: string;      // 8 a 20 dígitos
+}
+
+/** Datos del emisor que van en el XML (salen de su configuración en la base). */
+export interface DatosEmisor {
     nombre: string;
-    tipoIdentificacion: TipoIdentificacionType;
+    tipoIdentificacion: TipoIdentificacion;
     identificacion: string;
+    nombreComercial?: string;
+    ubicacion: Ubicacion;
+    telefono?: Telefono;
+    /** 1 a 4 correos (obligatorio al menos uno en factura y tiquete). */
+    correos: string[];
+    /** CodigoActividadEmisor (CIIU 4, 6 caracteres). */
+    codigoActividad: string;
+}
+
+export interface ReceptorEntrada {
+    nombre: string;
+    tipoIdentificacion: TipoIdentificacion;
+    identificacion: string;
+    nombreComercial?: string;
     correoElectronico?: string;
-    ubicacion?: {
-        provincia: string;  // 1 dígito
-        canton: string;     // 2 dígitos
-        distrito: string;   // 2 dígitos
-        barrio?: string;    // 2 dígitos
-        otrasSenas: string; // Max 160 chars
-    };
+    telefono?: Telefono;
+    ubicacion?: Ubicacion;
+    /** CodigoActividadReceptor (CIIU 4, 6 caracteres). Solo Factura Electrónica. */
+    codigoActividad?: string;
 }
 
-export interface Impuesto {
-    codigo: CodigoImpuestoType;       // Ej. '01' para IVA
-    codigoTarifa: TarifaIVAType; // Ej. '08' para Tarifa General 13%
-    tarifa: number;       // Ej. 13.0
+export interface DescuentoEntrada {
+    /** En la misma base que precioUnitario (con IVA si preciosIncluyenImpuesto). */
     monto: number;
+    codigo: CodigoDescuento;
+    /** Obligatorio con el código 99. */
+    codigoOtro?: string;
+    naturaleza?: string;
 }
 
-export interface LineaDetalle {
-    numeroLinea: number;
-    codigoCabys: string;        // Catálogo de Bienes y Servicios (13 dígitos)
+export interface LineaEntrada {
+    codigoCabys: string;
+    codigosComerciales?: { tipo: TipoCodigoComercial; codigo: string }[];
     cantidad: number;
-    unidadMedida: UnidadMedidaType;       // Ej. 'Unid', 'Sp', 'm', etc.
-    detalle: string;            // Descripción del producto/servicio
+    unidadMedida: UnidadMedida;
+    unidadMedidaComercial?: string;
+    detalle: string;
+    /** Precio de una unidad; con IVA incluido si el comprobante trae preciosIncluyenImpuesto. */
     precioUnitario: number;
-    montoTotal: number;         // cantidad * precioUnitario
-    descuento?: {
-        monto: number;
-        naturaleza: string;
-    };
-    subTotal: number;           // montoTotal - descuento
-    baseImponible?: number;
-    impuestos?: Impuesto[];
-    impuestoNeto?: number;
-    montoTotalLinea: number;    // subTotal + impuestoNeto
+    descuentos?: DescuentoEntrada[];
+    /** Tarifa del IVA de la línea (nota 8.1): 08 = 13 %, 04 = 4 %, 10 = exenta, ... */
+    codigoTarifaIVA: CodigoTarifaIVA;
 }
 
-export interface ResumenFactura {
-    codigoMoneda: string;       // Ej. 'CRC', 'USD'
-    tipoCambio?: number;        // Obligatorio si la moneda no es CRC
+export interface MedioPagoEntrada {
+    tipo: MedioPago;
+    /** Obligatorio si hay más de un medio de pago. */
+    monto?: number;
+    /** Obligatorio con el código 99. */
+    descripcion?: string;
+}
+
+export interface ReferenciaEntrada {
+    tipoDocumento: TipoDocumentoReferencia;
+    tipoDocumentoOtro?: string;
+    /** Clave (50) del comprobante referido, u otro número si no es electrónico. */
+    numero?: string;
+    /** Fecha de emisión del documento referido (ISO 8601). */
+    fechaEmision: string;
+    codigo?: CodigoReferencia;
+    codigoOtro?: string;
+    razon?: string;
+}
+
+export interface ComprobanteEntrada {
+    sucursal: number;
+    caja: number;
+    condicionVenta: CondicionVenta;
+    condicionVentaOtros?: string;
+    plazoCredito?: number;
+    /** Por defecto colones (CRC, tipo de cambio 1). */
+    moneda?: { codigo: string; tipoCambio: number };
+    /** true si los precios y descuentos traen el IVA incluido (precio de etiqueta). */
+    preciosIncluyenImpuesto?: boolean;
+    receptor?: ReceptorEntrada;
+    lineas: LineaEntrada[];
+    mediosPago: MedioPagoEntrada[];
+    referencias?: ReferenciaEntrada[];
+    otrosTextos?: string[];
+}
+
+export interface LineaCalculada {
+    numeroLinea: number;
+    codigoCabys: string;
+    codigosComerciales: { tipo: TipoCodigoComercial; codigo: string }[];
+    cantidad: number;
+    unidadMedida: UnidadMedida;
+    unidadMedidaComercial?: string;
+    detalle: string;
+    esServicio: boolean;
+    precioUnitario: number;       // sin IVA
+    montoTotal: number;           // cantidad × precioUnitario
+    descuentos: { monto: number; codigo: CodigoDescuento; codigoOtro?: string; naturaleza?: string }[];
+    subTotal: number;             // montoTotal − descuentos
+    baseImponible: number;
+    impuesto: { codigo: '01'; codigoTarifaIVA: CodigoTarifaIVA; tarifa: number; monto: number };
+    impuestoAsumidoEmisorFabrica: number;
+    impuestoNeto: number;
+    montoTotalLinea: number;      // subTotal + impuestoNeto
+}
+
+export interface ResumenCalculado {
+    codigoMoneda: string;
+    tipoCambio: number;
     totalServGravados: number;
     totalServExentos: number;
-    totalServExonerados: number;
+    totalServExonerado: number;
+    totalServNoSujeto: number;
     totalMercanciasGravadas: number;
     totalMercanciasExentas: number;
-    totalMercanciasExonerados: number;
+    totalMercExonerada: number;
+    totalMercNoSujeta: number;
     totalGravado: number;
     totalExento: number;
     totalExonerado: number;
-    totalVenta: number;         // Gravado + Exento + Exonerado
+    totalNoSujeto: number;
+    totalVenta: number;
     totalDescuentos: number;
-    totalVentaNeta: number;     // Venta - Descuentos
+    totalVentaNeta: number;
+    desgloseImpuesto: { codigo: '01'; codigoTarifaIVA: CodigoTarifaIVA; totalMontoImpuesto: number }[];
     totalImpuesto: number;
-    totalComprobante: number;   // VentaNeta + Impuesto
+    mediosPago: { tipo: MedioPago; monto: number; descripcion?: string }[];
+    totalComprobante: number;
 }
 
-export interface CreacionFacturaRequest {
-    sucursal: number;
-    caja: number;
-
-    // Condición de venta: 01-Contado, 02-Crédito, etc.
-    condicionVenta: CondicionVentaType;
-    plazoCredito?: number;      // Días
-
-    // Medio de pago: 01-Efectivo, 02-Tarjeta, 03-Cheque, 04-Transferencia, etc.
-    medioPago: MedioPagoType[];
-
-    receptor?: Receptor;        // Opcional en Tiquetes, Obligatorio en Facturas
-    lineasDetalle: LineaDetalle[];
-    resumenFactura: ResumenFactura;
-
-    // Obligatorio para Notas de Crédito y Débito
-    referencias?: Referencia[];
-}
-
-export interface Referencia {
-    tipoDocumento: TipoDocumentoAsociadoType; // Ej: '01' (Factura), '02' (Nota de Débito), etc.
-    numeroDocumento: string; // Clave de 50 dígitos del documento a afectar
-    fechaEmision: string;
-    codigo: MotivoReferenciaNCType; // Razón de la referencia
-    razon: string;
+export interface ComprobanteCalculado {
+    lineas: LineaCalculada[];
+    resumen: ResumenCalculado;
 }
 
 export interface MensajeReceptorRequest {
-    claveExterno: string;        // Los 50 dígitos del comprobante original emitido por el proveedor
-    fechaEmisionDoc: string;     // Fecha en el formato XML del emisor
-    numeroCedulaEmisor: string;  // Cédula física o jurídica del proveedor
-    numeroCedulaReceptor: string; // La cédula de nosotros como empresa receptora
-    mensaje: '1' | '2' | '3';    // 1: Aceptado, 2: Aceptación Parcial, 3: Rechazo
-    detalleMensaje?: string;     // Opcional, 80 caracteres
-    montoTotalImpuesto: number;
+    claveExterno: string;        // Clave (50) del comprobante recibido del proveedor
+    fechaEmisionDoc: string;     // FechaEmision del comprobante recibido
+    numeroCedulaEmisor: string;  // Cédula del proveedor
+    numeroCedulaReceptor: string; // Nuestra cédula (receptor)
+    mensaje: '1' | '2' | '3';    // 1 aceptado, 2 aceptado parcial, 3 rechazado
+    detalleMensaje?: string;
+    montoTotalImpuesto?: number;
+    codigoActividad?: string;
+    condicionImpuesto?: '01' | '02' | '03' | '04' | '05';
+    montoTotalImpuestoAcreditar?: number;
+    montoTotalDeGastoAplicable?: number;
     totalFactura: number;
-    condicionImpuesto?: '01' | '02' | '03' | '04' | '05'; // Aplica IVA
 }

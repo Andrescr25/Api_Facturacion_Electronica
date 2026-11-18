@@ -29,10 +29,22 @@ model EmisorCredenciales {
   consecutivoCpce Int      @default(0)
   consecutivoRce  Int      @default(0)
   
-  // Código de actividad económica (6 dígitos, requerido por Hacienda en el XML)
+  // Código de actividad económica CIIU 4 (6 caracteres, CodigoActividadEmisor en el XML)
   codigoActividad String   @default("") @db.VarChar(6)
 
-  // Limites de uso
+  // Datos del emisor que exige el XML v4.4 (nodo Emisor)
+  tipoIdentificacion String   @default("01") @db.Char(2) // nota 4: 01 física, 02 jurídica, 03 DIMEX, 04 NITE
+  nombreComercial    String?  @db.VarChar(80)
+  provincia          String?  @db.Char(1)
+  canton             String?  @db.Char(2)
+  distrito           String?  @db.Char(2)
+  barrio             String?  @db.VarChar(50)
+  otrasSenas         String?  @db.VarChar(250)
+  telefono           String?  @db.VarChar(20)
+  correos            String[] @default([]) // 1 a 4 correos del emisor
+
+  // Límites de uso: comprobantes por mes calendario. null = sin límite (plan pagado).
+  limiteMensual   Int?     @default(30)
   usoMensualApi   Int      @default(0)
   mesUsoActual    String?  @db.VarChar(7) // Formato "YYYY-MM"
 
@@ -51,7 +63,14 @@ model DocumentoElectronico {
   montoTotal        Decimal  @db.Decimal(18, 5)
   estadoInterno     EstadoDocumento @default(CREADO)
   intentosEnvio     Int      @default(0)
+  ultimoIntento     DateTime?
   pdfUrl            String?
+
+  // Lo necesario para reenviar a Hacienda si el primer envío no llegó
+  fechaEmisionMh    String?  @db.VarChar(25) // FechaEmision exacta del XML (hora de Costa Rica)
+  receptorTipoId    String?  @db.Char(2)
+  receptorNumeroId  String?  @db.VarChar(20)
+  correoReceptor    String?  @db.VarChar(160)
   
   xmlAlmacen        XmlAlmacen?
   logs              LogsTransaccion[]
@@ -75,12 +94,17 @@ model LogsTransaccion {
   timestamp     DateTime @default(now())
 }
 
+// CREADO: firmado y pendiente de que Hacienda lo reciba (el poller reintenta el envío).
+// ENVIADO: Hacienda lo recibió (202) y falta su resolución. ACEPTADO / RECHAZADO: resolución.
+// ERROR: Hacienda no lo admitió al recibirlo (400) o no se pudo enviar tras varios intentos.
+// FIRMANDO: estado de la versión anterior, ya no se usa.
 enum EstadoDocumento {
   CREADO
   FIRMANDO
   ENVIADO
   ACEPTADO
   RECHAZADO
+  ERROR
 }
 
 model ApiKey {

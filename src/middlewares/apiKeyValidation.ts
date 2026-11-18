@@ -1,10 +1,13 @@
+import { createHash } from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../utils/prismaClient';
+import { momentoCostaRica } from '../utils/HaciendaFechas';
 
 /**
  * Middleware para proteger rutas del web API público (ej. /api/facturas/*).
  * Verifica la existencia de la API Key en el header de autorización,
- * valida su estado activo y controla el límite de 30 peticiones por mes natural.
+ * valida su estado activo y controla el límite mensual del emisor (limiteMensual;
+ * NULL = sin límite), contado por mes calendario en hora de Costa Rica.
  *
  * [RATE-02] La comprobación de límite y el incremento se realizan en una sola
  * operación SQL atómica (UPDATE ... RETURNING) para evitar race conditions
@@ -20,9 +23,10 @@ export const requireApiKeyAndRateLimit = async (req: Request, res: Response, nex
 
         const token = authHeader.split(' ')[1];
 
-        // 1. Validar Token en Base de Datos
+        // 1. Validar Token en Base de Datos. Se guarda el SHA-256 de la llave (ApiKeyController),
+        // así que se busca por el hash, igual que en authMiddleware.
         const apiKey = await prisma.apiKey.findUnique({
-            where: { key: token },
+            where: { key: createHash('sha256').update(token).digest('hex') },
             include: { emisor: true }
         });
 
@@ -36,7 +40,7 @@ export const requireApiKeyAndRateLimit = async (req: Request, res: Response, nex
 
         const emisor = apiKey.emisor;
         const fechaActual = new Date();
-        const mesActualFormat = `${fechaActual.getFullYear()}-${String(fechaActual.getMonth() + 1).padStart(2, '0')}`;
+        const mesActualFormat = momentoCostaRica(fechaActual).fechaEmision.slice(0, 7); // "2026-11"
 
         // [RATE-02] Operación ATÓMICA: reset del mes + verificación de límite + incremento
         // en un solo UPDATE. Si el límite está alcanzado, la query retorna 0 filas.
@@ -51,17 +55,18 @@ export const requireApiKeyAndRateLimit = async (req: Request, res: Response, nex
             WHERE
                 id = ${emisor.id}
                 AND (
-                    "mesUsoActual" != ${mesActualFormat}
-                    OR "usoMensualApi" < 30
+                    "limiteMensual" IS NULL
+                    OR "mesUsoActual" IS DISTINCT FROM ${mesActualFormat}
+                    OR "usoMensualApi" < "limiteMensual"
                 )
             RETURNING id
         `;
 
-        // Si no se actualizó ninguna fila → límite de 30 alcanzado
+        // Si no se actualizó ninguna fila → se alcanzó el límite del mes
         if (!resultado || resultado.length === 0) {
             return res.status(429).json({
                 error: 'Too Many Requests',
-                detalle: 'Has alcanzado el límite gratuito de 30 facturas por mes. Contacta a soporte para un plan superior.'
+                detalle: `Alcanzó el límite de ${emisor.limiteMensual} solicitudes de este mes. Contacte a soporte para ampliar su plan.`
             });
         }
 

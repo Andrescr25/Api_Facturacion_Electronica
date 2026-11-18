@@ -1,6 +1,7 @@
 import axios from 'axios';
 import qs from 'qs';
 import { decrypt } from './encryptionService';
+import { URLS_HACIENDA } from './HaciendaConfig';
 
 interface TokenResponse {
     access_token: string;
@@ -45,10 +46,8 @@ export class HaciendaAuthService {
         const passwordAtv = decrypt(passwordAtvCifrado);
 
         // 3. Si no hay token o expiró, solicitar uno nuevo
-        const idpUrl = process.env.HACIENDA_IDP_URL;
-        const clientId = process.env.HACIENDA_IDP_CLIENT_ID || 'api-stag';
-
-        if (!idpUrl) throw new Error('Falta configuración: HACIENDA_IDP_URL');
+        const idpUrl = URLS_HACIENDA.idp;
+        const clientId = URLS_HACIENDA.clientId;
 
         // Hacienda requiere content-type x-www-form-urlencoded
         const data = qs.stringify({
@@ -62,7 +61,8 @@ export class HaciendaAuthService {
             const response = await axios.post<TokenResponse>(idpUrl, data, {
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded'
-                }
+                },
+                timeout: 20_000
             });
 
             // Calcular tiempo de expiración (ms) y guardar en caché.

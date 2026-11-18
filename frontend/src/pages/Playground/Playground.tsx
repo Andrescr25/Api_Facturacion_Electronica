@@ -3,55 +3,29 @@ import { Send, Terminal, BookOpen } from 'lucide-react';
 import axios from 'axios';
 import styles from './Playground.module.css';
 
-const defaultBody = `{
-  "factura": {
-    "receptor": {
-      "nombre": "Cliente de Prueba",
-      "tipoIdentificacion": "01",
-      "identificacion": "123456789"
-    },
-    "condicionVenta": "01",
-    "medioPago": ["01"],
-    "sucursal": 1,
-    "caja": 1,
-    "lineasDetalle": [
-      {
-        "codigoCabys": "4321500000100",
-        "cantidad": 1,
-        "unidadMedida": "Unid",
-        "detalle": "Servicio de prueba",
-        "precioUnitario": 10000,
-        "montoTotal": 10000,
-        "subTotal": 10000,
-        "impuestos": [{
-          "codigo": "01",
-          "codigoTarifa": "08",
-          "tarifa": 13,
-          "monto": 1300
-        }],
-        "impuestoNeto": 1300,
-        "montoTotalLinea": 11300
-      }
-    ],
-    "resumenFactura": {
-      "codigoMoneda": "CRC",
-      "totalServGravados": 10000,
-      "totalServExentos": 0,
-      "totalServExonerados": 0,
-      "totalMercanciasGravadas": 0,
-      "totalMercanciasExentas": 0,
-      "totalMercanciasExonerados": 0,
-      "totalGravado": 10000,
-      "totalExento": 0,
-      "totalExonerado": 0,
-      "totalVenta": 10000,
-      "totalDescuentos": 0,
-      "totalVentaNeta": 10000,
-      "totalImpuesto": 1300,
-      "totalComprobante": 11300
-    }
-  }
-}`;
+// Ejemplos con el formato v4.4: el cliente manda solo datos del negocio y la API calcula
+// todos los montos de Hacienda (base sin IVA, impuesto, totales, desglose).
+const lineaEjemplo = {
+    codigoCabys: '4321500000100',
+    cantidad: 1,
+    unidadMedida: 'Unid',
+    detalle: 'Producto de ejemplo',
+    precioUnitario: 11300,
+    descuentos: [{ monto: 1130, codigo: '07' }],
+    codigoTarifaIVA: '08',
+};
+
+const ejemplo = (factura: object) => JSON.stringify({ factura }, null, 2);
+
+const defaultBody = ejemplo({
+    sucursal: 1,
+    caja: 1,
+    condicionVenta: '01',
+    preciosIncluyenImpuesto: true,
+    receptor: { nombre: 'Cliente de Prueba', tipoIdentificacion: '01', identificacion: '123456789', correoElectronico: 'cliente@ejemplo.com' },
+    lineas: [lineaEjemplo],
+    mediosPago: [{ tipo: '01' }],
+});
 
 const presets = [
     {
@@ -64,98 +38,41 @@ const presets = [
         name: 'Tiquete Electrónico (04)',
         method: 'POST',
         url: '/api/facturas/tiquete/emitir',
-        body: `{
-  "factura": {
-    "condicionVenta": "01",
-    "medioPago": ["01"],
-    "sucursal": 1,
-    "caja": 1,
-    "lineasDetalle": [
-      {
-        "codigoCabys": "4321500000100",
-        "cantidad": 1,
-        "unidadMedida": "Unid",
-        "detalle": "Consumo en Restaurante",
-        "precioUnitario": 10000,
-        "montoTotal": 10000,
-        "subTotal": 10000,
-        "impuestos": [{"codigo": "01", "codigoTarifa": "08", "tarifa": 13, "monto": 1300}],
-        "impuestoNeto": 1300,
-        "montoTotalLinea": 11300
-      }
-    ],
-    "resumenFactura": {
-      "codigoMoneda": "CRC",
-      "totalServGravados": 10000,
-      "totalServExentos": 0,
-      "totalServExonerados": 0,
-      "totalMercanciasGravadas": 0,
-      "totalMercanciasExentas": 0,
-      "totalMercanciasExonerados": 0,
-      "totalGravado": 10000,
-      "totalExento": 0,
-      "totalExonerado": 0,
-      "totalVenta": 10000,
-      "totalDescuentos": 0,
-      "totalVentaNeta": 10000,
-      "totalImpuesto": 1300,
-      "totalComprobante": 11300
-    }
-  }
-}`
+        body: ejemplo({
+            sucursal: 1,
+            caja: 1,
+            condicionVenta: '01',
+            preciosIncluyenImpuesto: true,
+            lineas: [lineaEjemplo],
+            mediosPago: [{ tipo: '01', monto: 5000 }, { tipo: '06', monto: 5170 }],
+        })
     },
     {
         name: 'Nota de Crédito (03)',
         method: 'POST',
         url: '/api/facturas/nota-credito/emitir',
-        body: `{
-  "factura": {
-    "condicionVenta": "01",
-    "medioPago": ["01"],
-    "sucursal": 1,
-    "caja": 1,
-    "lineasDetalle": [
-      {
-        "codigoCabys": "4321500000100",
-        "cantidad": 1,
-        "unidadMedida": "Unid",
-        "detalle": "Devolución de mercadería",
-        "precioUnitario": 10000,
-        "montoTotal": 10000,
-        "subTotal": 10000,
-        "impuestos": [{"codigo": "01", "codigoTarifa": "08", "tarifa": 13, "monto": 1300}],
-        "impuestoNeto": 1300,
-        "montoTotalLinea": 11300
-      }
-    ],
-    "resumenFactura": {
-      "codigoMoneda": "CRC",
-      "totalServGravados": 10000,
-      "totalServExentos": 0,
-      "totalServExonerados": 0,
-      "totalMercanciasGravadas": 0,
-      "totalMercanciasExentas": 0,
-      "totalMercanciasExonerados": 0,
-      "totalGravado": 10000,
-      "totalExento": 0,
-      "totalExonerado": 0,
-      "totalVenta": 10000,
-      "totalDescuentos": 0,
-      "totalVentaNeta": 10000,
-      "totalImpuesto": 1300,
-      "totalComprobante": 11300
+        body: ejemplo({
+            sucursal: 1,
+            caja: 1,
+            condicionVenta: '01',
+            preciosIncluyenImpuesto: true,
+            receptor: { nombre: 'Cliente de Prueba', tipoIdentificacion: '01', identificacion: '123456789' },
+            lineas: [lineaEjemplo],
+            mediosPago: [{ tipo: '01' }],
+            referencias: [{
+                tipoDocumento: '01',
+                numero: '50618112600011448079000100001010000000001112345678',
+                fechaEmision: '2026-11-18T10:00:00-06:00',
+                codigo: '01',
+                razon: 'Anulación por devolución',
+            }],
+        })
     },
-    "referencias": [
-      {
-        "tipoDocumento": "01",
-        "numeroDocumento": "50601022600310112345600100001010000000001199999999",
-        "fechaEmision": "2026-03-01T10:00:00Z",
-        "codigo": "01",
-        "razon": "Anulacion por devolucion"
-      }
-    ]
-  }
-}`
+    {
+        name: 'Catálogos v4.4',
+        method: 'GET',
+        url: '/api/catalogos',
+        body: ''
     },
     {
         name: 'Dashboard Stats',
@@ -383,10 +300,9 @@ export default function Playground() {
                                     <div className={styles.dictSection}>
                                         <h4>Unidades de Medida</h4>
                                         <div className={styles.chipList}>
-                                            {Object.entries(catalogos.UnidadesMedida).map(([key, val]) => (
-                                                <div key={key} className={styles.dictChip} title={val as string}>
-                                                    <span className={styles.chipKey}>{key}</span>
-                                                    <span className={styles.chipVal}>{val as string}</span>
+                                            {(catalogos.UnidadesMedida as string[]).map((codigo) => (
+                                                <div key={codigo} className={styles.dictChip}>
+                                                    <span className={styles.chipKey}>{codigo}</span>
                                                 </div>
                                             ))}
                                         </div>
@@ -435,13 +351,13 @@ export default function Playground() {
                                             ))}
                                         </div>
                                         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '5px' }}>
-                                            * Usar la llave con el "codigoTarifa" 01, 02, etc. en el JSON.
+                                            * Va en "codigoTarifaIVA" de cada línea (08 = 13 %).
                                         </p>
                                     </div>
                                     <div className={styles.dictSection}>
-                                        <h4>Códigos de Referencia (Para NC/ND)</h4>
+                                        <h4>Códigos de Referencia (notas de crédito y débito)</h4>
                                         <div className={styles.chipList}>
-                                            {Object.entries(catalogos.MotivosReferenciaNC).map(([key, val]) => (
+                                            {Object.entries(catalogos.CodigosReferencia).map(([key, val]) => (
                                                 <div key={key} className={styles.dictChip}>
                                                     <span className={styles.chipKey}>{key}</span>
                                                     <span className={styles.chipVal}>{val as string}</span>
