@@ -111,3 +111,50 @@
     font-size: 0.75rem;
     color: var(--text-faint);
 }
+/* Mensajes y enlaces entre "iniciar sesión" y "crear cuenta" */
+.avisoError,
+.avisoOk {
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    margin-bottom: 1rem;
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.avisoError {
+    color: var(--color-danger);
+    background: var(--color-danger-bg);
+    border: 1px solid rgba(248, 113, 113, 0.2);
+}
+
+.avisoOk {
+    color: var(--color-success);
+    background: var(--color-success-bg);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.enlaces {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    margin-top: var(--space-md);
+}
+
+.enlace {
+    background: none;
+    border: 0;
+    padding: 2px 0;
+    color: var(--color-primary-light);
+    font-size: 0.85rem;
+}
+
+.enlace:hover {
+    text-decoration: underline;
+}
+
+.enlace:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
