@@ -120,3 +120,10 @@
     background: var(--bg-surface-hover);
     color: var(--text-primary);
 }
+.avisoError {
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--color-danger-bg);
+    color: var(--color-danger);
+    font-size: 0.85rem;
+}

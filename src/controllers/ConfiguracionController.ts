@@ -81,7 +81,10 @@ export class ConfiguracionController {
                 },
             });
             return res.json({ message: 'Configuración actualizada correctamente' });
-        } catch (error) {
+        } catch (error: any) {
+            if (error?.code === 'P2002') {
+                return res.status(409).json({ error: 'Esa identificación ya está registrada en otra cuenta del panel.' });
+            }
             console.error('Error ConfiguracionController - PUT:', error);
             return res.status(500).json({ error: 'Error al actualizar configuración' });
         }

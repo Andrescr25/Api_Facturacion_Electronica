@@ -252,3 +252,46 @@
 .confirmBtn:hover {
     background: var(--color-primary-hover);
 }
+/* Mensajes en la página (en lugar de alert/confirm, que bloquean la pestaña) */
+.vacio {
+    padding: 2rem;
+    text-align: center;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.avisoError {
+    margin: var(--space-sm) var(--space-lg);
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--color-danger-bg);
+    color: var(--color-danger);
+    font-size: 0.85rem;
+}
+
+.modalBody .avisoError {
+    margin: 0;
+}
+
+.avisoImportante {
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+    font-size: 0.85rem;
+}
+
+.llave {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+}
+
+.cancelBtn,
+.copyBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}

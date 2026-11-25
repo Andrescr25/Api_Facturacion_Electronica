@@ -49,6 +49,7 @@ export interface ResultadoEmision {
 /** Datos del emisor para el XML; si falta algo obligatorio, dice qué. */
 function datosEmisor(e: EmisorCredenciales, { paraComprobante = true } = {}): DatosEmisor {
     const faltan: string[] = [];
+    if (!e.identificacion) faltan.push('número de identificación');
     if (e.codigoActividad?.length !== 6) faltan.push('código de actividad CIIU 4 (6 caracteres)');
     if (paraComprobante && !(e.provincia && e.canton && e.distrito && e.otrasSenas)) faltan.push('ubicación (provincia, cantón, distrito y otras señas)');
     if (paraComprobante && !e.correos.length) faltan.push('al menos un correo electrónico');
@@ -59,7 +60,7 @@ function datosEmisor(e: EmisorCredenciales, { paraComprobante = true } = {}): Da
     return {
         nombre: e.nombre,
         tipoIdentificacion: e.tipoIdentificacion as DatosEmisor['tipoIdentificacion'],
-        identificacion: e.identificacion,
+        identificacion: e.identificacion!, // validada arriba
         nombreComercial: e.nombreComercial ?? undefined,
         ubicacion: { provincia: e.provincia ?? '', canton: e.canton ?? '', distrito: e.distrito ?? '', barrio: e.barrio ?? undefined, otrasSenas: e.otrasSenas ?? '' },
         telefono: e.telefono ? { codigoPais: '506', numero: e.telefono } : undefined,
@@ -108,7 +109,7 @@ export class FacturacionService {
         const numero = await tomarConsecutivo(emisorId, tipo);
         const consecutivo = HaciendaUtils.generarConsecutivo(entrada.sucursal, entrada.caja, tipo, numero);
         const momento = momentoCostaRica();
-        const clave = HaciendaUtils.generarClave(emisor.identificacion, consecutivo, momento.ddmmyy);
+        const clave = HaciendaUtils.generarClave(datos.identificacion, consecutivo, momento.ddmmyy);
         const xml = HaciendaXmlGenerator.generarComprobanteXML({
             tipo, entrada, calculado, emisor: datos, clave, consecutivo, fechaEmision: momento.fechaEmision,
         });

@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Zap, Globe } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { signInWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
 import { auth, googleProvider } from '../../config/firebase';
+import { useAuth } from '../../context/AuthContext';
 import styles from './Login.module.css';
 
 export default function Login() {
-    const navigate = useNavigate();
+    const { currentUser } = useAuth();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -17,8 +18,8 @@ export default function Login() {
         setError('');
         setLoading(true);
         try {
+            // Al iniciar sesión, currentUser cambia y el Navigate de abajo lleva al panel.
             await signInWithEmailAndPassword(auth, email, password);
-            navigate('/');
         } catch (err: any) {
             console.error(err);
             setError('Credenciales inválidas o error de conexión.');
@@ -32,14 +33,19 @@ export default function Login() {
         setLoading(true);
         try {
             await signInWithPopup(auth, googleProvider);
-            navigate('/');
         } catch (err: any) {
             console.error(err);
-            setError('No se pudo iniciar sesión con Google.');
+            // Cerrar la ventana de Google no es un error.
+            if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') return;
+            setError(err?.code === 'auth/popup-blocked'
+                ? 'El navegador bloqueó la ventana de Google. Permita ventanas emergentes para este sitio.'
+                : 'No se pudo iniciar sesión con Google.');
         } finally {
             setLoading(false);
         }
     };
+
+    if (currentUser) return <Navigate to="/" replace />;
 
     return (
         <div className={styles.loginWrapper}>

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Copy, Trash2, Key } from 'lucide-react';
+import { Plus, Copy, Trash2, Key, Check } from 'lucide-react';
 import axios from 'axios';
 import styles from './ApiKeys.module.css';
 
@@ -8,25 +8,34 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 interface ApiKey {
     id: string;
     nombre: string;
-    key: string;
+    key: string; // la API solo devuelve "sk_live_...abcd": la llave completa no se guarda
     fechaCreacion: string;
     ultimoUso: string | null;
     activa: boolean;
 }
 
+const errorDe = (error: any, porDefecto: string) => error?.response?.data?.error ?? porDefecto;
+
 export default function ApiKeys() {
     const [keys, setKeys] = useState<ApiKey[]>([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
     const [showModal, setShowModal] = useState(false);
     const [newKeyName, setNewKeyName] = useState('');
+    const [errorModal, setErrorModal] = useState('');
+    const [creando, setCreando] = useState(false);
+    // La llave completa solo existe en la respuesta de creación: se muestra una vez y se olvida.
+    const [llaveNueva, setLlaveNueva] = useState('');
+    const [copiada, setCopiada] = useState(false);
+    const [porRevocar, setPorRevocar] = useState<string | null>(null);
 
     const fetchKeys = async () => {
         try {
             setLoading(true);
             const res = await axios.get(`${API_URL}/api/keys`);
-            setKeys(res.data);
-        } catch (error) {
-            console.error('Error fetching API keys', error);
+            setKeys(Array.isArray(res.data) ? res.data : []);
+        } catch (err) {
+            setError(errorDe(err, 'No se pudieron cargar las API Keys.'));
         } finally {
             setLoading(false);
         }
@@ -36,46 +45,54 @@ export default function ApiKeys() {
         fetchKeys();
     }, []);
 
-    const handleCopy = (key: string) => {
-        navigator.clipboard.writeText(key);
-        alert('API Key copiada al portapapeles');
+    const cerrarModal = () => {
+        setShowModal(false);
+        setNewKeyName('');
+        setErrorModal('');
+        setLlaveNueva('');
+        setCopiada(false);
     };
 
     const handleCreate = async () => {
-        if (!newKeyName.trim()) {
-            alert('Debes ingresar un nombre para la API Key');
-            return;
-        }
-
+        if (!newKeyName.trim()) return setErrorModal('Escriba un nombre para la API Key.');
+        setCreando(true);
+        setErrorModal('');
         try {
-            await axios.post(`${API_URL}/api/keys`, {
-                nombre: newKeyName.trim()
-            });
-            setNewKeyName('');
-            setShowModal(false);
+            const res = await axios.post(`${API_URL}/api/keys`, { nombre: newKeyName.trim() });
+            setLlaveNueva(res.data?.data?.key ?? '');
             fetchKeys();
-        } catch (error) {
-            console.error('Error creating API key', error);
-            alert('Error al crear la API Key. Verifica si el perfil de emisor está configurado.');
+        } catch (err) {
+            setErrorModal(errorDe(err, 'No se pudo crear la API Key.'));
+        } finally {
+            setCreando(false);
+        }
+    };
+
+    const copiar = async () => {
+        try {
+            await navigator.clipboard.writeText(llaveNueva);
+            setCopiada(true);
+        } catch {
+            (document.getElementById('llaveNueva') as HTMLInputElement | null)?.select();
+            setErrorModal('No se pudo copiar automáticamente: la llave quedó seleccionada, cópiela con Ctrl+C (o Cmd+C).');
         }
     };
 
     const handleRevoke = async (id: string) => {
-        if (!confirm('¿Estás seguro de que deseas revocar esta API Key? Esta acción cortará el acceso de las integraciones asociadas inmediatamente.')) return;
-
+        setPorRevocar(null);
         try {
             await axios.delete(`${API_URL}/api/keys/${id}`);
             fetchKeys();
-        } catch (error) {
-            console.error('Error revoking API key', error);
+        } catch (err) {
+            setError(errorDe(err, 'No se pudo revocar la API Key.'));
         }
     };
 
     return (
         <div className={styles.page}>
             <p className={styles.description}>
-                Las API Keys te permiten autenticar solicitudes desde tus sistemas.
-                Cada key está limitada a 30 peticiones por mes. Mantenlas seguras.
+                Las API Keys autentican a sus sistemas (por ejemplo, un punto de venta) para emitir y consultar
+                comprobantes. No dan acceso a esta configuración. Guárdelas como una contraseña.
             </p>
 
             <div className={styles.card}>
@@ -87,10 +104,12 @@ export default function ApiKeys() {
                     </button>
                 </div>
 
+                {error && <p className={styles.avisoError} role="alert">{error}</p>}
+
                 {loading ? (
-                    <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Cargando tus credenciales...</div>
+                    <div className={styles.vacio}>Cargando tus credenciales...</div>
                 ) : keys.length === 0 ? (
-                    <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                    <div className={styles.vacio}>
                         <Key size={32} />
                         <span>No tienes ninguna API Key activa.</span>
                     </div>
@@ -100,21 +119,24 @@ export default function ApiKeys() {
                             <li key={k.id} className={styles.keyItem}>
                                 <div className={styles.keyInfo}>
                                     <span className={styles.keyName}>{k.nombre}</span>
-                                    <span className={styles.keyValue}>
-                                        {k.key.substring(0, 12)}...{k.key.substring(k.key.length - 4)}
-                                    </span>
+                                    <span className={styles.keyValue}>{k.key}</span>
                                     <span className={styles.keyMeta}>
                                         Creada: {new Date(k.fechaCreacion).toLocaleDateString()}
                                         {k.ultimoUso ? ` | Último uso: ${new Date(k.ultimoUso).toLocaleDateString()}` : ' | Nunca usada'}
                                     </span>
                                 </div>
                                 <div className={styles.keyActions}>
-                                    <button className={styles.copyBtn} onClick={() => handleCopy(k.key)}>
-                                        <Copy size={14} /> Copiar
-                                    </button>
-                                    <button className={styles.deleteBtn} onClick={() => handleRevoke(k.id)}>
-                                        <Trash2 size={14} /> Revocar
-                                    </button>
+                                    {porRevocar === k.id ? (
+                                        <>
+                                            <span className={styles.keyMeta}>Las integraciones que la usan dejan de funcionar.</span>
+                                            <button className={styles.deleteBtn} onClick={() => handleRevoke(k.id)}>Sí, revocar</button>
+                                            <button className={styles.copyBtn} onClick={() => setPorRevocar(null)}>No</button>
+                                        </>
+                                    ) : (
+                                        <button className={styles.deleteBtn} onClick={() => setPorRevocar(k.id)}>
+                                            <Trash2 size={14} /> Revocar
+                                        </button>
+                                    )}
                                 </div>
                             </li>
                         ))}
@@ -122,29 +144,55 @@ export default function ApiKeys() {
                 )}
             </div>
 
-            {/* Modal para Crear API Key */}
             {showModal && (
                 <div className={styles.modalOverlay}>
-                    <div className={styles.modalContent}>
+                    <div className={styles.modalContent} role="dialog" aria-modal="true" aria-labelledby="tituloModal">
                         <div className={styles.modalHeader}>
-                            <h3>Crear Nueva API Key</h3>
-                            <button className={styles.closeModalBtn} onClick={() => setShowModal(false)}>&times;</button>
+                            <h3 id="tituloModal">{llaveNueva ? 'API Key creada' : 'Crear nueva API Key'}</h3>
+                            <button className={styles.closeModalBtn} onClick={cerrarModal} aria-label="Cerrar">&times;</button>
                         </div>
-                        <div className={styles.modalBody}>
-                            <label htmlFor="newKeyName">Nombre de la API Key</label>
-                            <input
-                                type="text"
-                                id="newKeyName"
-                                className={styles.inputField}
-                                placeholder="ej: Producción, Servidor Pruebas"
-                                value={newKeyName}
-                                onChange={(e) => setNewKeyName(e.target.value)}
-                                autoFocus
-                            />
-                        </div>
+                        {llaveNueva ? (
+                            <div className={styles.modalBody}>
+                                <p className={styles.avisoImportante}>
+                                    Cópiela ahora: por seguridad no se vuelve a mostrar. Si se pierde, se revoca y se crea otra.
+                                </p>
+                                <label htmlFor="llaveNueva">API Key «{newKeyName.trim()}»</label>
+                                <input id="llaveNueva" readOnly value={llaveNueva} className={`${styles.inputField} ${styles.llave}`}
+                                    onFocus={(e) => e.target.select()} />
+                                {errorModal && <p className={styles.avisoError} role="alert">{errorModal}</p>}
+                            </div>
+                        ) : (
+                            <div className={styles.modalBody}>
+                                <label htmlFor="newKeyName">Nombre de la API Key</label>
+                                <input
+                                    type="text"
+                                    id="newKeyName"
+                                    className={styles.inputField}
+                                    placeholder="ej: Kepesca POS"
+                                    value={newKeyName}
+                                    onChange={(e) => setNewKeyName(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') handleCreate(); }}
+                                    autoFocus
+                                />
+                                {errorModal && <p className={styles.avisoError} role="alert">{errorModal}</p>}
+                            </div>
+                        )}
                         <div className={styles.modalFooter}>
-                            <button className={styles.cancelBtn} onClick={() => setShowModal(false)}>Cancelar</button>
-                            <button className={styles.confirmBtn} onClick={handleCreate}>Crear Key</button>
+                            {llaveNueva ? (
+                                <>
+                                    <button className={styles.cancelBtn} onClick={copiar}>
+                                        {copiada ? <><Check size={14} /> Copiada</> : <><Copy size={14} /> Copiar</>}
+                                    </button>
+                                    <button className={styles.confirmBtn} onClick={cerrarModal}>Listo</button>
+                                </>
+                            ) : (
+                                <>
+                                    <button className={styles.cancelBtn} onClick={cerrarModal}>Cancelar</button>
+                                    <button className={styles.confirmBtn} onClick={handleCreate} disabled={creando}>
+                                        {creando ? 'Creando…' : 'Crear Key'}
+                                    </button>
+                                </>
+                            )}
                         </div>
                     </div>
                 </div>

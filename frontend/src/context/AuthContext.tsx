@@ -1,11 +1,23 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import axios from 'axios';
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
+/**
+ * verificando: Firebase todavía no dice si hay sesión.
+ * sincronizando: hay sesión y se crea/confirma el emisor en la API (Render tarda hasta un minuto si estaba dormido).
+ * lista: se puede usar el panel (o mostrar el login si no hay sesión).
+ * error: la API no respondió; se puede reintentar.
+ */
+export type EstadoSesion = 'verificando' | 'sincronizando' | 'lista' | 'error';
+
 interface AuthContextType {
     currentUser: User | null;
-    loading: boolean;
+    estado: EstadoSesion;
+    errorSesion: string;
+    reintentar: () => void;
     logout: () => Promise<void>;
 }
 
@@ -15,48 +27,46 @@ export function useAuth() {
     return useContext(AuthContext);
 }
 
+// Cada petición lleva un token vigente (Firebase lo renueva solo: dura una hora). No pisa un
+// Authorization puesto a mano, como la API Key del Playground.
+axios.interceptors.request.use(async (config) => {
+    const usuario = auth.currentUser;
+    if (usuario && !config.headers.Authorization) {
+        config.headers.Authorization = `Bearer ${await usuario.getIdToken()}`;
+    }
+    return config;
+});
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [estado, setEstado] = useState<EstadoSesion>('verificando');
+    const [errorSesion, setErrorSesion] = useState('');
 
-    useEffect(() => {
-        const unsubscribe = onAuthStateChanged(auth, async (user) => {
-            if (user) {
-                try {
-                    const token = await user.getIdToken();
-                    // Configurar Axios globalmente para que todas las peticiones lleven el token
-                    axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-                    
-                    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-                    // Sincronizar usuario con PostgreSQL
-                    await axios.post(`${API_URL}/api/auth/sync`);
-                } catch (error) {
-                    console.error('Error al configurar token o sincronizar usuario', error);
-                }
-            } else {
-                delete axios.defaults.headers.common['Authorization'];
-            }
-            
-            setCurrentUser(user);
-            setLoading(false);
-        });
-
-        return unsubscribe;
+    const sincronizar = useCallback(async () => {
+        setEstado('sincronizando');
+        setErrorSesion('');
+        try {
+            await axios.post(`${API_URL}/api/auth/sync`, null, { timeout: 90_000 });
+            setEstado('lista');
+        } catch (error: any) {
+            setErrorSesion(error?.response?.data?.error ?? 'El servidor de la API no respondió.');
+            setEstado('error');
+        }
     }, []);
 
-    const logout = () => {
-        return signOut(auth);
-    };
+    useEffect(() => onAuthStateChanged(auth, (user) => {
+        setCurrentUser(user);
+        if (user) sincronizar();
+        else setEstado('lista');
+    }), [sincronizar]);
 
     const value = {
         currentUser,
-        loading,
-        logout
+        estado,
+        errorSesion,
+        reintentar: sincronizar,
+        logout: () => signOut(auth),
     };
 
-    return (
-        <AuthContext.Provider value={value}>
-            {!loading && children}
-        </AuthContext.Provider>
-    );
+    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

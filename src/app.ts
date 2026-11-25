@@ -10,7 +10,7 @@ import apikeyRoutes from './routes/apikey.routes';
 import catalogoRoutes from './routes/catalogo.routes';
 import configuracionRoutes from './routes/configuracion.routes';
 import authRoutes from './routes/auth.routes';
-import { requireAuth } from './middlewares/authMiddleware';
+import { requireAuth, requirePanel } from './middlewares/authMiddleware';
 import { errorHandler } from './middlewares/errorHandler';
 import { logger } from './utils/logger';
 import prisma from './utils/prismaClient';
@@ -65,10 +65,10 @@ app.use('/api/auth', authRoutes);
 
 // Protegiendo el resto de endpoints
 app.use('/api/facturas', requireAuth, facturacionRoutes);
-app.use('/api/dashboard', requireAuth, dashboardRoutes);
-app.use('/api/keys', requireAuth, apikeyRoutes);
+app.use('/api/dashboard', requirePanel, dashboardRoutes);
+app.use('/api/keys', requirePanel, apikeyRoutes);
 app.use('/api/catalogos', requireAuth, catalogoRoutes);
-app.use('/api/configuracion', requireAuth, configuracionRoutes);
+app.use('/api/configuracion', requirePanel, configuracionRoutes);
 
 // ============================
 // [OPS-03] Health Check profundo — verifica conectividad a la BD

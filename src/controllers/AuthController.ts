@@ -17,13 +17,13 @@ export class AuthController {
                 where: { id: user.uid }
             });
 
-            // Si no existe, creamos su perfil inicial
+            // Si no existe, creamos su perfil inicial. La identificación queda en null (no '')
+            // hasta que la configure: es única y varias cuentas nuevas no pueden compartir ''.
             if (!emisor) {
                 emisor = await prisma.emisorCredenciales.create({
                     data: {
                         id: user.uid,
                         nombre: user.name || user.email || 'Mi Empresa SA',
-                        identificacion: '',
                         usuarioAtv: '',
                         passwordAtv: ''
                     }

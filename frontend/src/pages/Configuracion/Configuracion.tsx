@@ -19,6 +19,18 @@ function mensajeError(error: any, porDefecto: string): string {
     return [datos?.error ?? porDefecto, typeof datos?.detalle === 'string' ? datos.detalle : '', ...campos].filter(Boolean).join('\n');
 }
 
+type Aviso = { tipo: 'ok' | 'error'; texto: string } | null;
+
+/** Resultado de una acción, debajo de su botón (alert() bloquea la pestaña). */
+function MensajeAviso({ aviso }: { aviso: Aviso }) {
+    if (!aviso) return null;
+    return (
+        <p className={aviso.tipo === 'ok' ? styles.avisoOk : styles.avisoError} role={aviso.tipo === 'ok' ? 'status' : 'alert'}>
+            {aviso.texto}
+        </p>
+    );
+}
+
 export default function Configuracion() {
     // Datos del emisor (nodo Emisor del XML v4.4)
     const [nombre, setNombre] = useState('');
@@ -47,6 +59,10 @@ export default function Configuracion() {
     const [fileCert, setFileCert] = useState<File | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [loading, setLoading] = useState(true);
+    const [errorCarga, setErrorCarga] = useState('');
+    const [avisoInfo, setAvisoInfo] = useState<Aviso>(null);
+    const [avisoLlave, setAvisoLlave] = useState<Aviso>(null);
+    const [guardando, setGuardando] = useState(false);
 
     const loadConfig = async () => {
         try {
@@ -68,8 +84,10 @@ export default function Configuracion() {
             setHasPasswordAtv(data.hasPasswordAtv);
             setHasCertificado(data.hasCertificado);
             setHasPinCertificado(data.hasPinCertificado);
+            setErrorCarga('');
         } catch (error) {
             console.error('Error cargando configuración', error);
+            setErrorCarga(mensajeError(error, 'No se pudo cargar la configuración.'));
         } finally {
             setLoading(false);
         }
@@ -81,6 +99,8 @@ export default function Configuracion() {
 
     const handleSaveInfo = async () => {
         const listaCorreos = correos.split(',').map((c) => c.trim()).filter(Boolean);
+        setAvisoInfo(null);
+        setGuardando(true);
         try {
             await axios.put(`${API_URL}/api/configuracion`, {
                 nombre: nombre || undefined,
@@ -94,41 +114,54 @@ export default function Configuracion() {
                 usuarioAtv: usuarioAtv || undefined,
                 passwordAtv: passwordAtv || undefined,
             });
-            alert('Datos del emisor actualizados correctamente.');
             setPasswordAtv('');
-            loadConfig();
+            await loadConfig();
+            setAvisoInfo({ tipo: 'ok', texto: 'Datos del emisor guardados.' });
         } catch (error) {
-            alert(mensajeError(error, 'No se pudo actualizar la información del emisor.'));
+            setAvisoInfo({ tipo: 'error', texto: mensajeError(error, 'No se pudo actualizar la información del emisor.') });
+        } finally {
+            setGuardando(false);
         }
     };
 
     const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        if (!file.name.endsWith('.p12')) return alert('Solo se admiten llaves criptográficas .p12');
-        if (file.size > 5 * 1024 * 1024) return alert('El archivo es demasiado grande (> 5MB)');
+        if (!file.name.toLowerCase().endsWith('.p12')) return setAvisoLlave({ tipo: 'error', texto: 'Solo se admiten llaves criptográficas .p12' });
+        if (file.size > 5 * 1024 * 1024) return setAvisoLlave({ tipo: 'error', texto: 'El archivo es demasiado grande (más de 5 MB)' });
+        setAvisoLlave(null);
         setFileCert(file);
     };
 
     const handleUploadCert = async () => {
-        if (!fileCert) return alert('Seleccione el archivo .p12');
-        if (!pinCertificadoInput) return alert('Ingrese el PIN de la llave criptográfica.');
+        if (!fileCert) return setAvisoLlave({ tipo: 'error', texto: 'Seleccione el archivo .p12' });
+        if (!pinCertificadoInput) return setAvisoLlave({ tipo: 'error', texto: 'Ingrese el PIN de la llave criptográfica.' });
+        setAvisoLlave(null);
         const formData = new FormData();
         formData.append('certificado', fileCert);
         formData.append('pinCertificado', pinCertificadoInput);
         try {
             await axios.post(`${API_URL}/api/configuracion/certificado`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-            alert('Llave criptográfica verificada y guardada.');
             setFileCert(null);
             setPinCertificadoInput('');
             if (fileInputRef.current) fileInputRef.current.value = '';
-            loadConfig();
+            await loadConfig();
+            setAvisoLlave({ tipo: 'ok', texto: 'Llave criptográfica verificada y guardada.' });
         } catch (error) {
-            alert(mensajeError(error, 'No se pudo importar la llave criptográfica.'));
+            setAvisoLlave({ tipo: 'error', texto: mensajeError(error, 'No se pudo importar la llave criptográfica.') });
         }
     };
 
-    if (loading) return <div style={{ padding: '2rem' }}>Cargando configuración...</div>;
+    // Solo la primera carga reemplaza la página; al recargar tras guardar, el formulario sigue a la vista.
+    if (loading && !nombre) return <div style={{ padding: '2rem' }}>Cargando configuración...</div>;
+    if (errorCarga && !nombre) {
+        return (
+            <div className={styles.page}>
+                <MensajeAviso aviso={{ tipo: 'error', texto: errorCarga }} />
+                <button className={styles.saveBtn} onClick={loadConfig}>Reintentar</button>
+            </div>
+        );
+    }
 
     const campo = (etiqueta: string, valor: string, cambiar: (v: string) => void, extra: Record<string, unknown> = {}) => (
         <div className={styles.formGroup}>
@@ -189,7 +222,10 @@ export default function Configuracion() {
                             <span className={styles.hint}>Déjela en blanco para conservar la guardada.</span>
                         </div>
                     </div>
-                    <button className={styles.saveBtn} onClick={handleSaveInfo}>Guardar información</button>
+                    <button className={styles.saveBtn} onClick={handleSaveInfo} disabled={guardando}>
+                        {guardando ? 'Guardando…' : 'Guardar datos del emisor y credenciales'}
+                    </button>
+                    <MensajeAviso aviso={avisoInfo} />
                 </div>
             </div>
 
@@ -228,6 +264,7 @@ export default function Configuracion() {
                         <Shield size={14} style={{ marginRight: 6 }} />
                         Subir / reemplazar la llave
                     </button>
+                    <MensajeAviso aviso={avisoLlave} />
                 </div>
             </div>
         </div>

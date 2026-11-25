@@ -13,6 +13,19 @@ declare global {
     }
 }
 
+/**
+ * Rutas del panel administrativo (configuración, llave, API Keys, estadísticas): solo con la
+ * sesión de Firebase. Una API Key de un punto de venta no puede cambiar las credenciales ni
+ * crear otras llaves.
+ */
+export const requirePanel = (req: Request, res: Response, next: NextFunction) => {
+    if (req.headers.authorization?.startsWith('Bearer sk_live_')) {
+        return res.status(403).json({ error: 'Las API Keys solo sirven para emitir y consultar comprobantes. Esta ruta es del panel.' });
+    }
+    return requireAuth(req, res, next);
+};
+
+/** Emisión y consulta de comprobantes: API Key (sistemas) o sesión de Firebase (panel). */
 export const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const authHeader = req.headers.authorization;

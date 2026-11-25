@@ -15,7 +15,7 @@ datasource db {
 
 model EmisorCredenciales {
   id              String   @id @default(uuid())
-  identificacion  String   @unique
+  identificacion  String?  @unique // null hasta que el emisor la configure (varias cuentas nuevas a la vez)
   nombre          String
   usuarioAtv      String
   passwordAtv     String

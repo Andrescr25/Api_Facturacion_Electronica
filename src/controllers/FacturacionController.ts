@@ -59,12 +59,17 @@ export class FacturacionController {
         }
     }
 
-    /** GET /api/facturas/:clave/pdf — redirige al PDF en Firebase Storage. */
+    /**
+     * GET /api/facturas/:clave/pdf — redirige al PDF en Firebase Storage.
+     * Con ?enlace=1 devuelve { url } en JSON: el panel no puede seguir la redirección con su
+     * sesión (el navegador quita el Authorization al cambiar de dominio).
+     */
     static async descargarPDF(req: Request, res: Response) {
         try {
             const doc = await documentoPropio(req, res);
             if (!doc) return;
             if (!doc.pdfUrl) return res.status(404).json({ error: 'El PDF no está disponible todavía.' });
+            if (req.query.enlace === '1') return res.json({ url: doc.pdfUrl });
             return res.redirect(doc.pdfUrl);
         } catch (error: any) {
             return res.status(500).json({ error: 'Error procesando la descarga', detalle: error.message });

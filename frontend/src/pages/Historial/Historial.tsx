@@ -17,15 +17,19 @@ export default function Historial() {
     const [loading, setLoading] = useState(true);
     const [filtroEstado, setFiltroEstado] = useState('TODOS');
     const [busqueda, setBusqueda] = useState('');
+    const [error, setError] = useState('');
     useEffect(() => {
         const fetchFacturas = async () => {
             try {
                 setLoading(true);
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-                const res = await axios.get(`${API_URL}/api/facturas`);
-                setFacturas(res.data);
-            } catch (error) {
+                // La API responde { data, total, page, ... }: tomar la lista, no el objeto
+                // (con el objeto, .filter fallaba y el panel entero quedaba en negro).
+                const res = await axios.get(`${API_URL}/api/facturas`, { params: { limit: 100 } });
+                setFacturas(Array.isArray(res.data?.data) ? res.data.data : []);
+            } catch (error: any) {
                 console.error("Error fetching facturas", error);
+                setError(error?.response?.data?.error ?? 'No se pudo cargar el historial.');
             } finally {
                 setLoading(false);
             }
@@ -42,16 +46,35 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
         return true;
     });
 
-    const handleDownloadPDF = (clave: string | null) => {
-        if (!clave) return alert("Clave no disponible");
-        const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-        window.open(`${API_URL}/api/facturas/${clave}/pdf`, '_blank');
+    // Las descargas van con la sesión (un window.open directo a la API no lleva el token: 401).
+    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+    const errorDe = (e: any, porDefecto: string) => e?.response?.data?.error ?? porDefecto;
+
+    const handleDownloadPDF = async (clave: string | null) => {
+        if (!clave) return setError('Ese comprobante no tiene clave.');
+        const ventana = window.open('', '_blank'); // se abre ya, con el clic, para que no la bloqueen
+        try {
+            const { data } = await axios.get(`${API_URL}/api/facturas/${clave}/pdf`, { params: { enlace: 1 } });
+            if (ventana) ventana.location.href = data.url;
+            else window.location.assign(data.url);
+        } catch (e) {
+            ventana?.close();
+            setError(errorDe(e, 'No se pudo abrir el PDF.'));
+        }
     };
 
-    const handleDownloadXML = (clave: string | null) => {
-        if (!clave) return alert("Clave no disponible");
-        const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-        window.open(`${API_URL}/api/facturas/${clave}/xml`, '_blank');
+    const handleDownloadXML = async (clave: string | null) => {
+        if (!clave) return setError('Ese comprobante no tiene clave.');
+        try {
+            const { data } = await axios.get(`${API_URL}/api/facturas/${clave}/xml`, { responseType: 'blob' });
+            const enlace = document.createElement('a');
+            enlace.href = URL.createObjectURL(data);
+            enlace.download = `Comprobante_${clave}.xml`;
+            enlace.click();
+            setTimeout(() => URL.revokeObjectURL(enlace.href), 10_000);
+        } catch (e) {
+            setError(errorDe(e, 'No se pudo descargar el XML.'));
+        }
     };
 
     const badgeClass = (estado: string) => {
@@ -71,7 +94,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
                     <input
                         className={styles.filterInput}
                         style={{ paddingLeft: 32 }}
-                        placeholder="Buscar por receptor o clave..."
+                        placeholder="Buscar por clave..."
                         value={busqueda}
                         onChange={(e) => setBusqueda(e.target.value)}
                     />
@@ -83,6 +106,8 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
                     <option value="ENVIADO">Enviado</option>
                 </select>
             </div>
+
+            {error && <p className={styles.avisoError} role="alert">{error}</p>}
 
             <div className={styles.tableWrap}>
                 <table className={styles.table}>

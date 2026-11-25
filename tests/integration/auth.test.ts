@@ -22,6 +22,19 @@ describe('Authentication & Authorization Middlewares', () => {
         expect(response.body.error).toContain('inválida o revocada');
     });
 
+    it.each([
+        ['get', '/api/configuracion'],
+        ['put', '/api/configuracion'],
+        ['post', '/api/configuracion/certificado'],
+        ['get', '/api/keys'],
+        ['get', '/api/dashboard/stats'],
+        ['post', '/api/auth/sync'],
+    ] as const)('una API Key no entra a la ruta del panel %s %s (403)', async (metodo, ruta) => {
+        const response = await request(app)[metodo](ruta).set('Authorization', 'Bearer sk_live_cualquiera');
+        expect(response.status).toBe(403);
+        expect(response.body.error).toContain('solo sirven para emitir');
+    });
+
     it('should have Rate Limiter configured on /api/ endpoints', async () => {
         const response = await request(app).get('/api/auth'); // Ruta de auth base, sin token
         expect(response.status).not.toBe(500); // Solo aseguramos que la app no explote y devuelva algo

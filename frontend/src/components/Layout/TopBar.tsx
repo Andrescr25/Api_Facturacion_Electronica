@@ -40,7 +40,7 @@ export default function TopBar({ collapsed }: TopBarProps) {
                     <CircleDot size={12} />
                     Sandbox
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', color: '#475569' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
                     <User size={16} />
                     {currentUser?.email || 'Usuario'}
                 </div>

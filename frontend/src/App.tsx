@@ -9,9 +9,11 @@ import ApiKeys from './pages/ApiKeys/ApiKeys';
 import Login from './pages/Login/Login';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
+import LimiteErrores from './components/LimiteErrores';
 
 export default function App() {
   return (
+    <LimiteErrores>
     <AuthProvider>
       <BrowserRouter>
         <Routes>
@@ -29,5 +31,6 @@ export default function App() {
         </Routes>
       </BrowserRouter>
     </AuthProvider>
+    </LimiteErrores>
   );
 }
