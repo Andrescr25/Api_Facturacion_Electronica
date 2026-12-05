@@ -69,3 +69,8 @@
     background: var(--bg-surface-hover);
     color: var(--text-primary);
 }
+/* En producción los comprobantes son reales: verde, distinto del amarillo de pruebas */
+.envProduccion {
+    background: var(--color-success-bg);
+    color: var(--color-success);
+}

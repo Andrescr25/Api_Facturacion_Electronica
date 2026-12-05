@@ -52,8 +52,15 @@ export class FacturacionController {
             if (!validacion.success) {
                 return res.status(400).json({ error: 'Comprobante inválido', detalle: validacion.error.flatten() });
             }
-            const resultado = await FacturacionService.emitirComprobante(req.user!.uid, validacion.data as ComprobanteEntrada, tipo);
-            return res.status(202).json({ message: resultado.mensaje, data: resultado });
+            // Idempotency-Key opcional: el mismo valor devuelve el comprobante ya emitido (no otro).
+            const claveIdempotencia = req.get('Idempotency-Key')?.trim() || undefined;
+            if (claveIdempotencia && !/^[\w.:-]{1,100}$/.test(claveIdempotencia)) {
+                return res.status(400).json({ error: 'Idempotency-Key: de 1 a 100 letras, números, punto, guion, guion bajo o dos puntos' });
+            }
+            const resultado = await FacturacionService.emitirComprobante(
+                req.user!.uid, validacion.data as ComprobanteEntrada, tipo, claveIdempotencia,
+            );
+            return res.status(resultado.repetido ? 200 : 202).json({ message: resultado.mensaje, data: resultado });
         } catch (error: any) {
             return responderError(res, error, `emitir ${tipo}`);
         }

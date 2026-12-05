@@ -32,18 +32,43 @@ const CAMPO_CONSECUTIVO = {
     '07': 'consecutivoRce',
 } as const;
 
-const MENSAJES: Record<EstadoEnvio, string> = {
+type EstadoResultado = EstadoEnvio | 'ACEPTADO' | 'RECHAZADO';
+
+const MENSAJES: Record<EstadoResultado, string> = {
     ENVIADO: 'Hacienda recibió el comprobante; su resolución llega en unos minutos',
     CREADO: 'El comprobante quedó firmado y guardado; Hacienda no respondió y se reenviará automáticamente',
     ERROR: 'Hacienda no admitió el comprobante; revise el detalle en los registros del documento',
+    ACEPTADO: 'Hacienda aceptó el comprobante',
+    RECHAZADO: 'Hacienda rechazó el comprobante',
 };
 
 export interface ResultadoEmision {
     documentoId: string;
     clave: string;
     consecutivo: string;
-    estado: EstadoEnvio;
+    estado: EstadoResultado;
     mensaje: string;
+    /** FechaEmision del XML (hora de Costa Rica): la que se cita al referenciar el comprobante. */
+    fechaEmision: string;
+    /** true si la Idempotency-Key ya tenía un documento y se devolvió ese, sin emitir otro. */
+    repetido?: boolean;
+}
+
+/** El documento que ya emitió esta Idempotency-Key, o null. */
+async function documentoPorIdempotencia(emisorId: string, tipo: TipoComprobante, claveIdempotencia?: string): Promise<ResultadoEmision | null> {
+    if (!claveIdempotencia) return null;
+    const doc = await prisma.documentoElectronico.findUnique({
+        where: { emisorId_claveIdempotencia: { emisorId, claveIdempotencia } },
+    });
+    if (!doc) return null;
+    if (doc.tipoDocumento !== tipo) {
+        throw new ErrorComprobante(`La Idempotency-Key ya se usó para un comprobante de tipo ${doc.tipoDocumento}`);
+    }
+    const estado = doc.estadoInterno as EstadoResultado;
+    return {
+        documentoId: doc.id, clave: doc.claveNumerica!, consecutivo: doc.numeroConsecutivo!, estado,
+        mensaje: MENSAJES[estado], fechaEmision: doc.fechaEmisionMh ?? '', repetido: true,
+    };
 }
 
 /** Datos del emisor para el XML; si falta algo obligatorio, dice qué. */
@@ -99,9 +124,13 @@ async function generarPdf(documentoId: string, datos: Parameters<typeof PdfGener
 
 export class FacturacionService {
 
-    static async emitirComprobante(emisorId: string, entrada: ComprobanteEntrada, tipo: TipoComprobante): Promise<ResultadoEmision> {
+    static async emitirComprobante(
+        emisorId: string, entrada: ComprobanteEntrada, tipo: TipoComprobante, claveIdempotencia?: string,
+    ): Promise<ResultadoEmision> {
         const emisor = await prisma.emisorCredenciales.findUnique({ where: { id: emisorId } });
         if (!emisor) throw new ErrorEmisor('Emisor no encontrado');
+        const previo = await documentoPorIdempotencia(emisorId, tipo, claveIdempotencia);
+        if (previo) return previo;
         validarReglasDelTipo(tipo, entrada);
         const datos = datosEmisor(emisor);
         const calculado: ComprobanteCalculado = calcularComprobante(entrada);
@@ -121,27 +150,36 @@ export class FacturacionService {
             throw new ErrorEmisor(`No se pudo firmar el comprobante: ${error.message}`);
         }
 
-        const documento = await prisma.documentoElectronico.create({
-            data: {
-                emisorId,
-                claveNumerica: clave,
-                numeroConsecutivo: consecutivo,
-                tipoDocumento: tipo,
-                montoTotal: calculado.resumen.totalComprobante,
-                estadoInterno: 'CREADO',
-                fechaEmisionMh: momento.fechaEmision,
-                receptorTipoId: entrada.receptor?.tipoIdentificacion,
-                receptorNumeroId: entrada.receptor?.identificacion,
-                correoReceptor: entrada.receptor?.correoElectronico,
-                xmlAlmacen: { create: { xmlGenerado: xml, xmlFirmado } },
-                logs: { create: [{ accion: `Comprobante ${tipo} v4.4 generado y firmado` }] },
-            },
-        });
+        let documento;
+        try {
+            documento = await prisma.documentoElectronico.create({
+                data: {
+                    emisorId,
+                    claveNumerica: clave,
+                    numeroConsecutivo: consecutivo,
+                    tipoDocumento: tipo,
+                    montoTotal: calculado.resumen.totalComprobante,
+                    estadoInterno: 'CREADO',
+                    fechaEmisionMh: momento.fechaEmision,
+                    receptorTipoId: entrada.receptor?.tipoIdentificacion,
+                    receptorNumeroId: entrada.receptor?.identificacion,
+                    correoReceptor: entrada.receptor?.correoElectronico,
+                    claveIdempotencia,
+                    xmlAlmacen: { create: { xmlGenerado: xml, xmlFirmado } },
+                    logs: { create: [{ accion: `Comprobante ${tipo} v4.4 generado y firmado` }] },
+                },
+            });
+        } catch (error: any) {
+            // Dos pedidos con la misma Idempotency-Key a la vez: gana el primero y este lo devuelve.
+            const previoEnCarrera = error?.code === 'P2002' ? await documentoPorIdempotencia(emisorId, tipo, claveIdempotencia) : null;
+            if (previoEnCarrera) return previoEnCarrera;
+            throw error;
+        }
 
         const estado = await EnvioHaciendaService.enviar(documento.id);
         // El PDF se arma después: no demora la respuesta al punto de venta.
         void generarPdf(documento.id, [entrada, calculado, datos, clave, consecutivo, tipo, momento.fechaEmision]);
-        return { documentoId: documento.id, clave, consecutivo, estado, mensaje: MENSAJES[estado] };
+        return { documentoId: documento.id, clave, consecutivo, estado, mensaje: MENSAJES[estado], fechaEmision: momento.fechaEmision };
     }
 
     /** Mensaje de receptor (05 aceptado, 06 aceptado parcial, 07 rechazado) de un comprobante recibido. */
@@ -181,6 +219,6 @@ export class FacturacionService {
         });
 
         const estado = await EnvioHaciendaService.enviar(documento.id);
-        return { documentoId: documento.id, clave: msg.claveExterno, consecutivo, estado, mensaje: MENSAJES[estado] };
+        return { documentoId: documento.id, clave: msg.claveExterno, consecutivo, estado, mensaje: MENSAJES[estado], fechaEmision: momento.fechaEmision };
     }
 }

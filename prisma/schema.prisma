@@ -71,9 +71,15 @@ model DocumentoElectronico {
   receptorTipoId    String?  @db.Char(2)
   receptorNumeroId  String?  @db.VarChar(20)
   correoReceptor    String?  @db.VarChar(160)
-  
+
+  // Header Idempotency-Key del sistema que emite: repetir el pedido devuelve este documento
+  // en lugar de emitir otro (un punto de venta reintenta si no recibió la respuesta).
+  claveIdempotencia String?  @db.VarChar(100)
+
   xmlAlmacen        XmlAlmacen?
   logs              LogsTransaccion[]
+
+  @@unique([emisorId, claveIdempotencia])
 }
 
 model XmlAlmacen {

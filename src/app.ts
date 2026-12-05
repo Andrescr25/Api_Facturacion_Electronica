@@ -14,6 +14,7 @@ import { requireAuth, requirePanel } from './middlewares/authMiddleware';
 import { errorHandler } from './middlewares/errorHandler';
 import { logger } from './utils/logger';
 import prisma from './utils/prismaClient';
+import { ambienteHacienda } from './utils/HaciendaConfig';
 
 const app: Application = express();
 
@@ -79,6 +80,7 @@ app.get('/health', async (req: Request, res: Response) => {
         return res.status(200).json({
             status: 'OK',
             db: 'connected',
+            ambienteHacienda: ambienteHacienda(),
             timestamp: new Date().toISOString(),
             message: 'API Facturacion Electronica CR is running'
         });

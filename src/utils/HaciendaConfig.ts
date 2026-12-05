@@ -50,6 +50,11 @@ export const URLS_HACIENDA = {
     },
 };
 
+/** Ambiente de Hacienda al que envía esta API (lo muestra el panel y /health). */
+export function ambienteHacienda(): 'produccion' | 'pruebas' {
+    return URLS_HACIENDA.recepcion.includes('sandbox') ? 'pruebas' : 'produccion';
+}
+
 /**
  * Campo ProveedorSistemas: identificación de quien provee el sistema de emisión (esta API).
  * Se configura con HACIENDA_PROVEEDOR_SISTEMAS; si falta, se usa la del propio emisor.
